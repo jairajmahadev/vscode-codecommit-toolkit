@@ -1,0 +1,227 @@
+{
+  "name": "codecommit-toolkit",
+  "displayName": "CodeCommit Toolkit",
+  "description": "Browse and clone AWS CodeCommit repositories without leaving VS Code.",
+  "version": "0.0.1",
+  "publisher": "codecommit-toolkit",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "SCM Providers",
+    "Other"
+  ],
+  "keywords": [
+    "aws",
+    "codecommit",
+    "git",
+    "sso",
+    "identity center"
+  ],
+  "icon": "resources/icon.png",
+  "main": "./out/extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "codecommit",
+          "title": "CodeCommit",
+          "icon": "resources/activitybar.svg"
+        }
+      ]
+    },
+    "views": {
+      "codecommit": [
+        {
+          "id": "codecommit.repositories",
+          "name": "Repositories"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "codecommit.repositories",
+        "contents": "Sign in to AWS to browse your CodeCommit repositories.\n[Sign in with AWS](command:codecommit.signIn)\nOpens the AWS sign-in page in your browser. Sign in the way you normally sign in to the AWS console.\nUsing IAM Identity Center? [Sign in with your organization](command:codecommit.signInWithSso)\nOr [use an AWS profile](command:codecommit.signInWithProfile) configured on this computer.",
+        "when": "!codecommit.signedIn"
+      },
+      {
+        "view": "codecommit.repositories",
+        "contents": "No repositories found in this region.\n[Switch Region](command:codecommit.selectRegion)",
+        "when": "codecommit.signedIn && codecommit.empty"
+      }
+    ],
+    "commands": [
+      {
+        "command": "codecommit.signIn",
+        "title": "Sign In with AWS (Browser)",
+        "category": "CodeCommit",
+        "icon": "$(account)"
+      },
+      {
+        "command": "codecommit.signInWithProfile",
+        "title": "Sign In with AWS Profile",
+        "category": "CodeCommit"
+      },
+      {
+        "command": "codecommit.signInWithSso",
+        "title": "Sign In with Organization (IAM Identity Center)",
+        "category": "CodeCommit"
+      },
+      {
+        "command": "codecommit.switchAccount",
+        "title": "Switch Account / Role",
+        "category": "CodeCommit"
+      },
+      {
+        "command": "codecommit.signOut",
+        "title": "Sign Out",
+        "category": "CodeCommit"
+      },
+      {
+        "command": "codecommit.refresh",
+        "title": "Refresh",
+        "category": "CodeCommit",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "codecommit.selectRegion",
+        "title": "Switch Region",
+        "category": "CodeCommit",
+        "icon": "$(globe)"
+      },
+      {
+        "command": "codecommit.cloneRepository",
+        "title": "Clone Repository",
+        "category": "CodeCommit",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "codecommit.copyCloneUrl",
+        "title": "Copy Clone URL",
+        "category": "CodeCommit",
+        "icon": "$(copy)"
+      },
+      {
+        "command": "codecommit.openInConsole",
+        "title": "Open in AWS Console",
+        "category": "CodeCommit",
+        "icon": "$(link-external)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "codecommit.refresh",
+          "when": "view == codecommit.repositories && codecommit.signedIn",
+          "group": "navigation@1"
+        },
+        {
+          "command": "codecommit.selectRegion",
+          "when": "view == codecommit.repositories && codecommit.signedIn",
+          "group": "navigation@2"
+        },
+        {
+          "command": "codecommit.signIn",
+          "when": "view == codecommit.repositories",
+          "group": "1_auth@1"
+        },
+        {
+          "command": "codecommit.signInWithSso",
+          "when": "view == codecommit.repositories",
+          "group": "1_auth@2"
+        },
+        {
+          "command": "codecommit.signInWithProfile",
+          "when": "view == codecommit.repositories",
+          "group": "1_auth@3"
+        },
+        {
+          "command": "codecommit.switchAccount",
+          "when": "view == codecommit.repositories && codecommit.signedIn && codecommit.ssoSession",
+          "group": "1_auth@4"
+        },
+        {
+          "command": "codecommit.signOut",
+          "when": "view == codecommit.repositories && codecommit.signedIn",
+          "group": "1_auth@5"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "codecommit.cloneRepository",
+          "when": "view == codecommit.repositories && viewItem == repository",
+          "group": "inline@1"
+        },
+        {
+          "command": "codecommit.cloneRepository",
+          "when": "view == codecommit.repositories && viewItem == repository",
+          "group": "1_repo@1"
+        },
+        {
+          "command": "codecommit.copyCloneUrl",
+          "when": "view == codecommit.repositories && viewItem == repository",
+          "group": "1_repo@2"
+        },
+        {
+          "command": "codecommit.openInConsole",
+          "when": "view == codecommit.repositories && viewItem == repository",
+          "group": "1_repo@3"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "codecommit.switchAccount",
+          "when": "codecommit.ssoSession"
+        },
+        {
+          "command": "codecommit.signOut",
+          "when": "codecommit.signedIn"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "CodeCommit Toolkit",
+      "properties": {
+        "codecommit.region": {
+          "type": "string",
+          "default": "",
+          "description": "AWS region to list CodeCommit repositories from. When empty, the region of the signed-in profile (or us-east-1) is used."
+        },
+        "codecommit.defaultCloneDirectory": {
+          "type": "string",
+          "default": "",
+          "description": "Folder to clone repositories into. When empty, you are asked every time. Supports ~ for the home directory."
+        },
+        "codecommit.configureCredentialHelper": {
+          "type": "boolean",
+          "default": true,
+          "description": "After cloning while signed in with an AWS profile, configure the clone to use `aws codecommit credential-helper` so later fetch/pull/push work. Requires the AWS CLI."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "vscode:prepublish": "npm run compile",
+    "package": "npx @vscode/vsce package"
+  },
+  "dependencies": {
+    "@aws-sdk/client-codecommit": "^3.1190.0",
+    "@aws-sdk/client-sso": "^3.1190.0",
+    "@aws-sdk/client-sso-oidc": "^3.1190.0",
+    "@aws-sdk/client-sts": "^3.1190.0",
+    "@aws-sdk/credential-providers": "^3.1190.0",
+    "@aws-sdk/nested-clients": "^3.998.8",
+    "@smithy/shared-ini-file-loader": "^4.7.2"
+  },
+  "devDependencies": {
+    "@smithy/types": "^4.21.0",
+    "@types/node": "^20.19.43",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^7.0.2"
+  }
+}
