@@ -6,6 +6,14 @@
   "publisher": "codecommit-toolkit",
   "private": true,
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jairajmahadev/vscode-codecommit-toolkit.git"
+  },
+  "bugs": {
+    "url": "https://github.com/jairajmahadev/vscode-codecommit-toolkit/issues"
+  },
+  "homepage": "https://github.com/jairajmahadev/vscode-codecommit-toolkit#readme",
   "engines": {
     "vscode": "^1.85.0"
   },
