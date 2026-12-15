@@ -10,11 +10,14 @@ export class RepositoryNode extends vscode.TreeItem {
     localPath?: string,
     /** Character ranges of the name to highlight (search matches). */
     highlights?: [number, number][],
+    readonly starred = false,
   ) {
     super({ label: repo.repositoryName, highlights }, vscode.TreeItemCollapsibleState.Collapsed);
     this.id = repo.Arn ?? repo.repositoryName;
-    this.contextValue = 'repository';
-    this.iconPath = new vscode.ThemeIcon(localPath ? 'root-folder-opened' : 'repo');
+    this.isOpen = Boolean(localPath);
+    // 'repository' or 'repository.starred'; menus match on the prefix.
+    this.contextValue = starred ? 'repository.starred' : 'repository';
+    this.iconPath = new vscode.ThemeIcon(localPath ? 'root-folder-opened' : starred ? 'star-full' : 'repo');
     this.description = repo.repositoryDescription;
 
     const md = new vscode.MarkdownString(undefined, true);
@@ -22,6 +25,7 @@ export class RepositoryNode extends vscode.TreeItem {
     if (repo.repositoryDescription) md.appendMarkdown(`${escape(repo.repositoryDescription)}\n\n`);
     md.appendMarkdown(`---\n\n`);
     if (localPath) md.appendMarkdown(`$(folder-opened) Open in this window: \`${localPath}\`\n\n`);
+    if (starred) md.appendMarkdown(`$(star-full) Starred\n\n`);
     if (repo.detailsUnavailable) md.appendMarkdown(`$(warning) ${escape(repo.detailsUnavailable)}\n\n`);
     if (repo.defaultBranch) md.appendMarkdown(`$(git-branch) Default branch: \`${repo.defaultBranch}\`\n\n`);
     if (repo.lastModifiedDate) md.appendMarkdown(`$(history) Last modified: ${repo.lastModifiedDate.toLocaleString()}\n\n`);
@@ -29,6 +33,8 @@ export class RepositoryNode extends vscode.TreeItem {
     if (repo.cloneUrlHttp) md.appendMarkdown(`$(link) \`${repo.cloneUrlHttp}\``);
     this.tooltip = md;
   }
+
+  readonly isOpen: boolean;
 }
 
 export class BranchNode extends vscode.TreeItem {
@@ -73,6 +79,7 @@ export class SearchNode extends vscode.TreeItem {
 type Node = RepositoryNode | BranchNode | MessageNode | SearchNode;
 
 const SHOW_ALL_KEY = 'codecommit.showAllRepositories';
+const STARRED_KEY = 'codecommit.starredRepositories';
 
 export class RepositoryTreeProvider implements vscode.TreeDataProvider<Node> {
   private readonly emitter = new vscode.EventEmitter<Node | undefined>();
@@ -88,7 +95,10 @@ export class RepositoryTreeProvider implements vscode.TreeDataProvider<Node> {
     private readonly auth: AuthManager,
     private readonly service: CodeCommitService,
     private readonly workspaceRepos: WorkspaceRepositories,
+    /** Per-window state (show-all toggle). */
     private readonly state: vscode.Memento,
+    /** State shared across windows (starred repositories). */
+    private readonly globalState: vscode.Memento,
   ) {}
 
   /** Re-fetch repositories from AWS. */
@@ -114,6 +124,27 @@ export class RepositoryTreeProvider implements vscode.TreeDataProvider<Node> {
   async setShowAll(showAll: boolean): Promise<void> {
     await this.state.update(SHOW_ALL_KEY, showAll);
     await this.updateContext();
+    this.rerender();
+  }
+
+  /** Stars are stored per region and repository name, e.g. "eu-west-1/my-repo". */
+  private starKey(repo: Repository): string {
+    return `${this.service.region}/${repo.repositoryName}`;
+  }
+
+  private get starred(): Set<string> {
+    return new Set(this.globalState.get<string[]>(STARRED_KEY, []));
+  }
+
+  isStarred(repo: Repository): boolean {
+    return this.starred.has(this.starKey(repo));
+  }
+
+  async setStarred(repo: Repository, starred: boolean): Promise<void> {
+    const stars = this.starred;
+    if (starred) stars.add(this.starKey(repo));
+    else stars.delete(this.starKey(repo));
+    await this.globalState.update(STARRED_KEY, [...stars].sort());
     this.rerender();
   }
 
@@ -172,8 +203,13 @@ export class RepositoryTreeProvider implements vscode.TreeDataProvider<Node> {
       refs.find((ref) => ref.name === repo.repositoryName && inRegion(ref))?.localPath;
 
     const total = this.repositories.length;
-    // Open-in-this-window repositories first; sort is stable, so name order is kept otherwise.
-    const openFirst = (nodes: RepositoryNode[]) => nodes.sort((a, b) => Number(isOpen(b)) - Number(isOpen(a)));
+    const stars = this.starred;
+    const isStarred = (repo: Repository) => stars.has(`${region}/${repo.repositoryName}`);
+    const toNode = (repo: Repository, highlights?: [number, number][]) =>
+      new RepositoryNode(repo, localPathOf(repo), highlights, isStarred(repo));
+    // Open in this window first, then starred, then the rest. Sort is stable, so name order is kept within each group.
+    const rank = (n: RepositoryNode) => (n.isOpen ? 0 : n.starred ? 1 : 2);
+    const pinned = (nodes: RepositoryNode[]) => nodes.sort((a, b) => rank(a) - rank(b));
 
     // Searching: always searches all repositories in the region, regardless of the workspace filter.
     if (this.query) {
@@ -184,7 +220,7 @@ export class RepositoryTreeProvider implements vscode.TreeDataProvider<Node> {
       if (matches.length === 0) {
         nodes.push(new MessageNode(`No repositories match "${this.query}"`, 'circle-slash'));
       } else {
-        nodes.push(...openFirst(matches.map((r) => new RepositoryNode(r, localPathOf(r), highlightRanges(r.repositoryName, terms)))));
+        nodes.push(...pinned(matches.map((r) => toNode(r, highlightRanges(r.repositoryName, terms)))));
       }
       return nodes;
     }
@@ -193,16 +229,24 @@ export class RepositoryTreeProvider implements vscode.TreeDataProvider<Node> {
       await setEmpty(total === 0);
       // No search bar on an empty list, so the "No repositories found" welcome message can show.
       if (total === 0) return [];
-      return [new SearchNode('', total, total), ...openFirst(this.repositories.map((r) => new RepositoryNode(r, localPathOf(r))))];
+      const nodes: Node[] = [new SearchNode('', total, total)];
+      // Way back to the filtered view, pinned under the search row so it's reachable in long lists.
+      if (refs.length > 0) {
+        nodes.push(
+          new MessageNode('Show only repositories open in this window', 'filter', {
+            command: 'codecommit.showWorkspaceRepositories',
+            title: 'Show Only Repositories Open in This Window',
+          }),
+        );
+      }
+      nodes.push(...pinned(this.repositories.map((r) => toNode(r))));
+      return nodes;
     }
 
-    // Filtered: only repositories that folders in this window point at.
+    // Filtered: repositories that folders in this window point at, then starred repositories.
     await setEmpty(false);
     const nodes: Node[] = total > 0 ? [new SearchNode('', total, total)] : [];
-    for (const repo of this.repositories) {
-      const localPath = localPathOf(repo);
-      if (localPath) nodes.push(new RepositoryNode(repo, localPath));
-    }
+    nodes.push(...pinned(this.repositories.filter((r) => localPathOf(r) || isStarred(r)).map((r) => toNode(r))));
     for (const ref of refs) {
       if (ref.region && ref.region !== region) {
         nodes.push(
@@ -270,10 +314,6 @@ function highlightRanges(name: string, terms: string[]): [number, number][] {
     else merged.push([r[0], r[1]]);
   }
   return merged;
-}
-
-function isOpen(node: Node): boolean {
-  return node.iconPath instanceof vscode.ThemeIcon && node.iconPath.id === 'root-folder-opened';
 }
 
 function errorNodes(err: unknown): Node[] {

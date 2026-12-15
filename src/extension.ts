@@ -15,7 +15,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   const service = new CodeCommitService(auth, getRegion);
   const workspaceRepos = new WorkspaceRepositories();
-  const tree = new RepositoryTreeProvider(auth, service, workspaceRepos, context.workspaceState);
+  const tree = new RepositoryTreeProvider(auth, service, workspaceRepos, context.workspaceState, context.globalState);
   const view = vscode.window.createTreeView('codecommit.repositories', { treeDataProvider: tree, showCollapseAll: true });
 
   const updateViewDescription = () => {
@@ -143,6 +143,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         .getConfiguration('codecommit')
         .update('region', region, vscode.ConfigurationTarget.Global);
     }
+  });
+
+  register('codecommit.starRepository', async (arg?: unknown) => {
+    const repo = await resolveRepo(arg);
+    if (repo) await tree.setStarred(repo, true);
+  });
+  register('codecommit.unstarRepository', async (arg?: unknown) => {
+    const repo = await resolveRepo(arg);
+    if (repo) await tree.setStarred(repo, false);
   });
 
   register('codecommit.cloneRepository', async (arg?: unknown) => {

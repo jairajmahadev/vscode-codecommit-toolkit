@@ -125,6 +125,18 @@
         "icon": "$(filter)"
       },
       {
+        "command": "codecommit.starRepository",
+        "title": "Star Repository",
+        "category": "CodeCommit",
+        "icon": "$(star-empty)"
+      },
+      {
+        "command": "codecommit.unstarRepository",
+        "title": "Unstar Repository",
+        "category": "CodeCommit",
+        "icon": "$(star-full)"
+      },
+      {
         "command": "codecommit.cloneRepository",
         "title": "Clone Repository",
         "category": "CodeCommit",
@@ -216,23 +228,43 @@
           "group": "inline@1"
         },
         {
-          "command": "codecommit.cloneRepository",
+          "command": "codecommit.starRepository",
           "when": "view == codecommit.repositories && viewItem == repository",
-          "group": "inline@1"
+          "group": "inline@0"
+        },
+        {
+          "command": "codecommit.unstarRepository",
+          "when": "view == codecommit.repositories && viewItem == repository.starred",
+          "group": "inline@0"
         },
         {
           "command": "codecommit.cloneRepository",
+          "when": "view == codecommit.repositories && viewItem =~ /^repository/",
+          "group": "inline@1"
+        },
+        {
+          "command": "codecommit.starRepository",
           "when": "view == codecommit.repositories && viewItem == repository",
+          "group": "0_star@1"
+        },
+        {
+          "command": "codecommit.unstarRepository",
+          "when": "view == codecommit.repositories && viewItem == repository.starred",
+          "group": "0_star@1"
+        },
+        {
+          "command": "codecommit.cloneRepository",
+          "when": "view == codecommit.repositories && viewItem =~ /^repository/",
           "group": "1_repo@1"
         },
         {
           "command": "codecommit.copyCloneUrl",
-          "when": "view == codecommit.repositories && viewItem == repository",
+          "when": "view == codecommit.repositories && viewItem =~ /^repository/",
           "group": "1_repo@2"
         },
         {
           "command": "codecommit.openInConsole",
-          "when": "view == codecommit.repositories && viewItem == repository",
+          "when": "view == codecommit.repositories && viewItem =~ /^repository/",
           "group": "1_repo@3"
         }
       ],
@@ -248,6 +280,14 @@
         {
           "command": "codecommit.clearSearch",
           "when": "codecommit.searching"
+        },
+        {
+          "command": "codecommit.starRepository",
+          "when": "codecommit.signedIn"
+        },
+        {
+          "command": "codecommit.unstarRepository",
+          "when": "codecommit.signedIn"
         },
         {
           "command": "codecommit.showAllRepositories",
