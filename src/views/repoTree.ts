@@ -14,6 +14,7 @@ export class RepositoryNode extends vscode.TreeItem {
     md.appendMarkdown(`**$(repo) ${escape(repo.repositoryName)}**\n\n`);
     if (repo.repositoryDescription) md.appendMarkdown(`${escape(repo.repositoryDescription)}\n\n`);
     md.appendMarkdown(`---\n\n`);
+    if (repo.detailsUnavailable) md.appendMarkdown(`$(warning) ${escape(repo.detailsUnavailable)}\n\n`);
     if (repo.defaultBranch) md.appendMarkdown(`$(git-branch) Default branch: \`${repo.defaultBranch}\`\n\n`);
     if (repo.lastModifiedDate) md.appendMarkdown(`$(history) Last modified: ${repo.lastModifiedDate.toLocaleString()}\n\n`);
     if (repo.creationDate) md.appendMarkdown(`$(calendar) Created: ${repo.creationDate.toLocaleString()}\n\n`);
