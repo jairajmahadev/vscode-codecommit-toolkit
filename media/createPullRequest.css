@@ -1,0 +1,252 @@
+/* Layout follows GitHub's "Open a pull request" page; colours come from the VS Code theme. */
+:root {
+  --border: var(--vscode-panel-border, var(--vscode-widget-border, rgba(128, 128, 128, 0.35)));
+  --muted: var(--vscode-descriptionForeground);
+  --subtle-bg: var(--vscode-sideBar-background, var(--vscode-editorWidget-background));
+  --green: #2da44e;
+  --green-fg: var(--vscode-testing-iconPassed, #3fb950);
+  --red-fg: var(--vscode-errorForeground, #f85149);
+  --radius: 6px;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  padding: 24px 32px 48px;
+  color: var(--vscode-foreground);
+  background: var(--vscode-editor-background);
+  font-family: var(--vscode-font-family);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+#app { max-width: 1012px; }
+
+h1 { font-size: 26px; font-weight: 400; margin: 0 0 4px; }
+
+.subtitle {
+  margin: 0 0 16px;
+  padding-bottom: 16px;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+}
+
+svg { width: 16px; height: 16px; fill: currentColor; flex: none; vertical-align: text-bottom; }
+
+.fatal {
+  padding: 12px 16px;
+  border: 1px solid var(--red-fg);
+  border-radius: var(--radius);
+  color: var(--red-fg);
+}
+
+/* ---- base <- compare bar ---- */
+.range {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 16px;
+  margin-bottom: 24px;
+  background: var(--subtle-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.range-icon { color: var(--muted); margin-right: 6px; }
+.arrow { color: var(--muted); }
+
+.branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px 0 10px;
+  height: 30px;
+  border: 1px solid var(--vscode-dropdown-border, var(--border));
+  border-radius: var(--radius);
+  background: var(--vscode-dropdown-background);
+  color: var(--muted);
+  font-size: 13px;
+}
+.branch select {
+  height: 26px;
+  max-width: 260px;
+  border: none;
+  outline: none;
+  background: var(--vscode-dropdown-background);
+  color: var(--vscode-dropdown-foreground);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.branch:focus-within { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+
+.status { display: inline-flex; align-items: center; gap: 6px; margin-left: 6px; color: var(--muted); }
+.status strong { font-weight: 600; }
+.status-ok strong, .status-ok svg { color: var(--green-fg); }
+.status-error strong, .status-error svg { color: var(--red-fg); }
+.status-neutral strong { color: var(--vscode-foreground); }
+
+/* ---- buttons ---- */
+.btn {
+  height: 32px;
+  padding: 0 16px;
+  border: 1px solid var(--vscode-button-border, var(--border));
+  border-radius: var(--radius);
+  background: var(--vscode-button-secondaryBackground);
+  color: var(--vscode-button-secondaryForeground);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.btn:hover { background: var(--vscode-button-secondaryHoverBackground); }
+.btn:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+.btn-primary { background: var(--green); border-color: rgba(240, 246, 252, 0.1); color: #fff; }
+.btn-primary:hover { background: #2c974b; }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn-primary:disabled:hover { background: var(--green); }
+
+/* ---- title + description ---- */
+.composer { display: flex; flex-direction: column; }
+.field-label { font-size: 16px; font-weight: 600; margin: 0 0 8px; }
+.required { color: var(--red-fg); }
+
+input[type='text'], textarea {
+  width: 100%;
+  padding: 6px 12px;
+  margin-bottom: 20px;
+  border: 1px solid var(--vscode-input-border, var(--border));
+  border-radius: var(--radius);
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 20px;
+}
+input[type='text'] { height: 36px; }
+textarea { min-height: 200px; padding: 10px 12px; resize: vertical; }
+input[type='text']:focus, textarea:focus { outline: none; border-color: var(--vscode-focusBorder); box-shadow: 0 0 0 1px var(--vscode-focusBorder) inset; }
+::placeholder { color: var(--vscode-input-placeholderForeground); }
+
+.actions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin-top: -8px; }
+.form-error { color: var(--red-fg); margin-right: auto; }
+
+/* ---- created ---- */
+.created {
+  padding: 16px;
+  border: 1px solid var(--green-fg);
+  border-radius: var(--radius);
+}
+.created p { margin: 6px 0; }
+.created-title { display: flex; align-items: center; gap: 8px; font-size: 16px; color: var(--green-fg); }
+.created-title span { color: var(--vscode-foreground); }
+.created-actions { display: flex; gap: 8px; margin-top: 12px; }
+.muted { color: var(--muted); }
+
+/* ---- commits ---- */
+.comparison { margin-top: 32px; }
+
+.summary {
+  display: flex;
+  justify-content: space-around;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 16px;
+  margin-bottom: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--muted);
+}
+.summary span { display: inline-flex; align-items: center; gap: 6px; }
+.summary strong { color: var(--vscode-foreground); }
+
+.note { color: var(--muted); font-size: 13px; }
+
+.timeline { position: relative; padding-left: 28px; }
+.timeline::before {
+  content: '';
+  position: absolute;
+  left: 7px;
+  top: 4px;
+  bottom: 0;
+  width: 2px;
+  background: var(--border);
+}
+.day { margin-bottom: 20px; }
+.day-header { position: relative; display: flex; align-items: center; gap: 8px; color: var(--muted); margin-bottom: 10px; }
+.day-header svg { position: absolute; left: -28px; background: var(--vscode-editor-background); color: var(--muted); }
+
+.commits { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.commit + .commit { border-top: 1px solid var(--border); }
+
+.commit-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 16px 10px 10px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.commit-toggle:hover { background: var(--vscode-list-hoverBackground); }
+.commit-toggle:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.chevron { display: inline-flex; color: var(--muted); transition: transform 0.1s; }
+.commit.open .chevron { transform: rotate(90deg); }
+.commit-main { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.commit-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.commit-meta { font-size: 12px; color: var(--muted); }
+.commit-meta strong { color: var(--vscode-foreground); font-weight: 600; }
+.sha {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-family: var(--vscode-editor-font-family);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.files { border-top: 1px solid var(--border); background: var(--subtle-bg); }
+.files ul { list-style: none; margin: 0; padding: 4px 0; }
+.files-message { display: flex; align-items: center; gap: 8px; padding: 8px 16px 8px 36px; color: var(--muted); font-size: 13px; }
+.files-message.error { color: var(--red-fg); }
+
+.file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 3px 16px 3px 36px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.file:hover { background: var(--vscode-list-hoverBackground); }
+.file:hover .name { text-decoration: underline; }
+.file:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.file .dir { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.change { width: 14px; font-family: var(--vscode-editor-font-family); font-weight: 700; font-size: 12px; text-align: center; }
+.change-A { color: var(--vscode-gitDecoration-addedResourceForeground, #3fb950); }
+.change-M { color: var(--vscode-gitDecoration-modifiedResourceForeground, #d29922); }
+.change-D { color: var(--vscode-gitDecoration-deletedResourceForeground, #f85149); }
+
+.spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 2px;
+  border: 2px solid var(--muted);
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
