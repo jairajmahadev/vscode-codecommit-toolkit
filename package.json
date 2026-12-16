@@ -101,6 +101,42 @@
         "icon": "$(globe)"
       },
       {
+        "command": "codecommit.searchRepositories",
+        "title": "Search Repositories",
+        "category": "CodeCommit",
+        "icon": "$(search)"
+      },
+      {
+        "command": "codecommit.clearSearch",
+        "title": "Clear Search",
+        "category": "CodeCommit",
+        "icon": "$(close)"
+      },
+      {
+        "command": "codecommit.showAllRepositories",
+        "title": "Show All Repositories",
+        "category": "CodeCommit",
+        "icon": "$(list-unordered)"
+      },
+      {
+        "command": "codecommit.showWorkspaceRepositories",
+        "title": "Show Only Repositories Open in This Window",
+        "category": "CodeCommit",
+        "icon": "$(filter)"
+      },
+      {
+        "command": "codecommit.starRepository",
+        "title": "Star Repository",
+        "category": "CodeCommit",
+        "icon": "$(star-empty)"
+      },
+      {
+        "command": "codecommit.unstarRepository",
+        "title": "Unstar Repository",
+        "category": "CodeCommit",
+        "icon": "$(star-full)"
+      },
+      {
         "command": "codecommit.cloneRepository",
         "title": "Clone Repository",
         "category": "CodeCommit",
@@ -119,6 +155,14 @@
         "icon": "$(link-external)"
       }
     ],
+    "keybindings": [
+      {
+        "command": "codecommit.searchRepositories",
+        "key": "ctrl+f",
+        "mac": "cmd+f",
+        "when": "focusedView == codecommit.repositories && codecommit.signedIn"
+      }
+    ],
     "menus": {
       "view/title": [
         {
@@ -130,6 +174,26 @@
           "command": "codecommit.selectRegion",
           "when": "view == codecommit.repositories && codecommit.signedIn",
           "group": "navigation@2"
+        },
+        {
+          "command": "codecommit.searchRepositories",
+          "when": "view == codecommit.repositories && codecommit.signedIn && !codecommit.searching",
+          "group": "navigation@-1"
+        },
+        {
+          "command": "codecommit.clearSearch",
+          "when": "view == codecommit.repositories && codecommit.searching",
+          "group": "navigation@-1"
+        },
+        {
+          "command": "codecommit.showAllRepositories",
+          "when": "view == codecommit.repositories && codecommit.signedIn && codecommit.hasWorkspaceRepos && !codecommit.showAll",
+          "group": "navigation@0"
+        },
+        {
+          "command": "codecommit.showWorkspaceRepositories",
+          "when": "view == codecommit.repositories && codecommit.signedIn && codecommit.hasWorkspaceRepos && codecommit.showAll",
+          "group": "navigation@0"
         },
         {
           "command": "codecommit.signIn",
@@ -159,23 +223,48 @@
       ],
       "view/item/context": [
         {
-          "command": "codecommit.cloneRepository",
-          "when": "view == codecommit.repositories && viewItem == repository",
+          "command": "codecommit.clearSearch",
+          "when": "view == codecommit.repositories && viewItem == searchActive",
           "group": "inline@1"
         },
         {
-          "command": "codecommit.cloneRepository",
+          "command": "codecommit.starRepository",
           "when": "view == codecommit.repositories && viewItem == repository",
+          "group": "inline@0"
+        },
+        {
+          "command": "codecommit.unstarRepository",
+          "when": "view == codecommit.repositories && viewItem == repository.starred",
+          "group": "inline@0"
+        },
+        {
+          "command": "codecommit.cloneRepository",
+          "when": "view == codecommit.repositories && viewItem =~ /^repository/",
+          "group": "inline@1"
+        },
+        {
+          "command": "codecommit.starRepository",
+          "when": "view == codecommit.repositories && viewItem == repository",
+          "group": "0_star@1"
+        },
+        {
+          "command": "codecommit.unstarRepository",
+          "when": "view == codecommit.repositories && viewItem == repository.starred",
+          "group": "0_star@1"
+        },
+        {
+          "command": "codecommit.cloneRepository",
+          "when": "view == codecommit.repositories && viewItem =~ /^repository/",
           "group": "1_repo@1"
         },
         {
           "command": "codecommit.copyCloneUrl",
-          "when": "view == codecommit.repositories && viewItem == repository",
+          "when": "view == codecommit.repositories && viewItem =~ /^repository/",
           "group": "1_repo@2"
         },
         {
           "command": "codecommit.openInConsole",
-          "when": "view == codecommit.repositories && viewItem == repository",
+          "when": "view == codecommit.repositories && viewItem =~ /^repository/",
           "group": "1_repo@3"
         }
       ],
@@ -187,6 +276,26 @@
         {
           "command": "codecommit.signOut",
           "when": "codecommit.signedIn"
+        },
+        {
+          "command": "codecommit.clearSearch",
+          "when": "codecommit.searching"
+        },
+        {
+          "command": "codecommit.starRepository",
+          "when": "codecommit.signedIn"
+        },
+        {
+          "command": "codecommit.unstarRepository",
+          "when": "codecommit.signedIn"
+        },
+        {
+          "command": "codecommit.showAllRepositories",
+          "when": "codecommit.signedIn && codecommit.hasWorkspaceRepos && !codecommit.showAll"
+        },
+        {
+          "command": "codecommit.showWorkspaceRepositories",
+          "when": "codecommit.signedIn && codecommit.hasWorkspaceRepos && codecommit.showAll"
         }
       ]
     },
