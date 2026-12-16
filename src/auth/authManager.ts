@@ -64,6 +64,7 @@ export class AuthManager implements vscode.Disposable {
   private provider?: AwsCredentialIdentityProvider;
   private cached?: AwsCredentialIdentity;
   private inflight?: Promise<AwsCredentialIdentity>;
+  private callerArn?: Promise<string>;
 
   constructor(private readonly ctx: vscode.ExtensionContext) {
     this.store = new SsoTokenStore(ctx.secrets);
@@ -100,6 +101,26 @@ export class AuthManager implements vscode.Disposable {
   /** Region associated with the session (from the profile), if any. */
   get sessionRegion(): string | undefined {
     return this._session?.region;
+  }
+
+  /**
+   * ARN of the signed-in identity (e.g. arn:aws:sts::123456789012:assumed-role/Role/session), from STS.
+   * Cached for the session; this is the ARN CodeCommit records as a pull request's author or approver.
+   */
+  async getCallerArn(): Promise<string> {
+    const session = this._session;
+    if (!session) throw new SessionExpiredError('Not signed in to AWS.');
+    if (!this.callerArn) {
+      const pending = getCallerIdentity(this.credentialProvider, session.region).then((id) => {
+        if (!id.Arn) throw new Error('STS did not return the caller ARN.');
+        return id.Arn;
+      });
+      this.callerArn = pending;
+      pending.catch(() => {
+        if (this.callerArn === pending) this.callerArn = undefined; // retry next time
+      });
+    }
+    return this.callerArn;
   }
 
   /** Credential provider suitable for AWS SDK clients; always reflects the current session. */
@@ -372,6 +393,7 @@ export class AuthManager implements vscode.Disposable {
     this._session = session;
     this.cached = undefined;
     this.inflight = undefined;
+    this.callerArn = undefined;
     this.provider =
       session?.kind === 'profile'
         ? this.profileProvider(session.profile)

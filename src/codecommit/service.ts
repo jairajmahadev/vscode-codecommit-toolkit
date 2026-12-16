@@ -9,6 +9,11 @@ import {
   GetDifferencesCommand,
   GetBlobCommand,
   CreatePullRequestCommand,
+  ListPullRequestsCommand,
+  GetPullRequestCommand,
+  GetPullRequestApprovalStatesCommand,
+  EvaluatePullRequestApprovalRulesCommand,
+  UpdatePullRequestApprovalStateCommand,
   type Commit,
   type RepositoryMetadata,
 } from '@aws-sdk/client-codecommit';
@@ -305,6 +310,100 @@ export class CodeCommitService {
     return { pullRequestId: id };
   }
 
+  // ---- Pull requests ----
+
+  /** Repository names only (ListRepositories without BatchGetRepositories), for scanning pull requests. */
+  async listRepositoryNames(): Promise<string[]> {
+    const names: string[] = [];
+    let nextToken: string | undefined;
+    do {
+      const res = await this.api.send(new ListRepositoriesCommand({ nextToken, sortBy: 'repositoryName', order: 'ascending' }));
+      for (const r of res.repositories ?? []) if (r.repositoryName) names.push(r.repositoryName);
+      nextToken = res.nextToken;
+    } while (nextToken);
+    return names;
+  }
+
+  /** Pull request IDs in a repository, newest first as CodeCommit returns them. Stops after `limit` if given. */
+  async listPullRequestIds(repositoryName: string, status: 'OPEN' | 'CLOSED', limit?: number): Promise<string[]> {
+    const ids: string[] = [];
+    let nextToken: string | undefined;
+    do {
+      const res = await this.api.send(
+        new ListPullRequestsCommand({
+          repositoryName,
+          pullRequestStatus: status,
+          nextToken,
+          maxResults: limit ? Math.min(limit - ids.length, 100) : 100,
+        }),
+      );
+      ids.push(...(res.pullRequestIds ?? []));
+      nextToken = res.nextToken;
+    } while (nextToken && (!limit || ids.length < limit));
+    return limit ? ids.slice(0, limit) : ids;
+  }
+
+  /**
+   * A pull request with its approval state. Approval calls are made only for open pull requests, and
+   * failures there (e.g. missing permissions) leave the approval fields undefined instead of failing.
+   */
+  async getPullRequest(pullRequestId: string): Promise<PullRequestInfo> {
+    const res = await this.api.send(new GetPullRequestCommand({ pullRequestId }));
+    const pr = res.pullRequest;
+    const target = pr?.pullRequestTargets?.[0];
+    if (!pr?.pullRequestId || !target?.repositoryName) throw new Error(`Pull request ${pullRequestId} was not found.`);
+
+    const info: PullRequestInfo = {
+      id: pr.pullRequestId,
+      title: pr.title ?? '(no title)',
+      description: pr.description ?? '',
+      status: pr.pullRequestStatus === 'CLOSED' ? 'CLOSED' : 'OPEN',
+      isMerged: target.mergeMetadata?.isMerged ?? false,
+      mergedBy: target.mergeMetadata?.mergedBy,
+      repositoryName: target.repositoryName,
+      source: shortRef(target.sourceReference),
+      destination: shortRef(target.destinationReference),
+      sourceCommit: target.sourceCommit,
+      destinationCommit: target.destinationCommit,
+      authorArn: pr.authorArn ?? '',
+      creationDate: pr.creationDate,
+      lastActivityDate: pr.lastActivityDate ?? pr.creationDate,
+      revisionId: pr.revisionId ?? '',
+      rules: (pr.approvalRules ?? []).map((r) => ({
+        name: r.approvalRuleName ?? 'Approval rule',
+        approvalsNeeded: approvalsNeeded(r.approvalRuleContent),
+        fromTemplate: r.originApprovalRuleTemplate?.approvalRuleTemplateName,
+      })),
+    };
+
+    if (info.status === 'OPEN' && info.revisionId) {
+      const [states, evaluation] = await Promise.all([
+        this.api
+          .send(new GetPullRequestApprovalStatesCommand({ pullRequestId, revisionId: info.revisionId }))
+          .then((r) => r.approvals ?? [])
+          .catch(() => undefined),
+        this.api
+          .send(new EvaluatePullRequestApprovalRulesCommand({ pullRequestId, revisionId: info.revisionId }))
+          .then((r) => r.evaluation)
+          .catch(() => undefined),
+      ]);
+      if (states) info.approvedBy = states.filter((a) => a.approvalState === 'APPROVE' && a.userArn).map((a) => a.userArn!);
+      if (evaluation) {
+        info.approved = evaluation.approved ?? false;
+        info.overridden = evaluation.overridden ?? false;
+        const satisfied = new Set(evaluation.approvalRulesSatisfied ?? []);
+        for (const rule of info.rules) rule.satisfied = satisfied.has(rule.name);
+      }
+    }
+    return info;
+  }
+
+  async setApproval(pullRequestId: string, revisionId: string, approve: boolean): Promise<void> {
+    await this.api.send(
+      new UpdatePullRequestApprovalStateCommand({ pullRequestId, revisionId, approvalState: approve ? 'APPROVE' : 'REVOKE' }),
+    );
+  }
+
   async listBranches(repositoryName: string): Promise<string[]> {
     const branches: string[] = [];
     let nextToken: string | undefined;
@@ -314,6 +413,46 @@ export class CodeCommitService {
       nextToken = res.nextToken;
     } while (nextToken);
     return branches.sort((a, b) => a.localeCompare(b));
+  }
+}
+
+export interface PullRequestInfo {
+  id: string;
+  title: string;
+  description: string;
+  status: 'OPEN' | 'CLOSED';
+  isMerged: boolean;
+  mergedBy?: string;
+  repositoryName: string;
+  /** Branch names without refs/heads/ */
+  source: string;
+  destination: string;
+  sourceCommit?: string;
+  destinationCommit?: string;
+  authorArn: string;
+  creationDate?: Date;
+  lastActivityDate?: Date;
+  revisionId: string;
+  rules: { name: string; approvalsNeeded?: number; satisfied?: boolean; fromTemplate?: string }[];
+  /** ARNs that currently approve; undefined if approval states couldn't be read. */
+  approvedBy?: string[];
+  /** Whether all approval rules are satisfied; undefined if they couldn't be evaluated. */
+  approved?: boolean;
+  overridden?: boolean;
+}
+
+function shortRef(ref?: string): string {
+  return (ref ?? '').replace(/^refs\/heads\//, '');
+}
+
+/** Reads NumberOfApprovalsNeeded from approval rule content JSON. */
+function approvalsNeeded(content?: string): number | undefined {
+  try {
+    const statements: { NumberOfApprovalsNeeded?: number }[] = JSON.parse(content ?? '').Statements ?? [];
+    const counts = statements.map((s) => s.NumberOfApprovalsNeeded).filter((n): n is number => typeof n === 'number');
+    return counts.length ? Math.max(...counts) : undefined;
+  } catch {
+    return undefined;
   }
 }
 

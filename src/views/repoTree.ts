@@ -84,6 +84,9 @@ const STARRED_KEY = 'codecommit.starredRepositories';
 export class RepositoryTreeProvider implements vscode.TreeDataProvider<Node> {
   private readonly emitter = new vscode.EventEmitter<Node | undefined>();
   readonly onDidChangeTreeData = this.emitter.event;
+  private readonly starsEmitter = new vscode.EventEmitter<void>();
+  /** Fires when a repository is starred or unstarred. */
+  readonly onDidChangeStars = this.starsEmitter.event;
 
   /** All repositories in the current region (unfiltered), used by palette commands. */
   repositories: Repository[] = [];
@@ -136,6 +139,12 @@ export class RepositoryTreeProvider implements vscode.TreeDataProvider<Node> {
     return new Set(this.globalState.get<string[]>(STARRED_KEY, []));
   }
 
+  /** Names of starred repositories in a region. */
+  starredNames(region: string): string[] {
+    const prefix = `${region}/`;
+    return [...this.starred].filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length));
+  }
+
   isStarred(repo: Repository): boolean {
     return this.starred.has(this.starKey(repo));
   }
@@ -146,6 +155,7 @@ export class RepositoryTreeProvider implements vscode.TreeDataProvider<Node> {
     else stars.delete(this.starKey(repo));
     await this.globalState.update(STARRED_KEY, [...stars].sort());
     this.rerender();
+    this.starsEmitter.fire();
   }
 
   get searchQuery(): string {
