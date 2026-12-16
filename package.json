@@ -125,6 +125,12 @@
         "icon": "$(filter)"
       },
       {
+        "command": "codecommit.createPullRequest",
+        "title": "Create Pull Request",
+        "category": "CodeCommit",
+        "icon": "$(add)"
+      },
+      {
         "command": "codecommit.starRepository",
         "title": "Star Repository",
         "category": "CodeCommit",
@@ -165,6 +171,11 @@
     ],
     "menus": {
       "view/title": [
+        {
+          "command": "codecommit.createPullRequest",
+          "when": "view == codecommit.repositories && codecommit.signedIn",
+          "group": "navigation@-2"
+        },
         {
           "command": "codecommit.refresh",
           "when": "view == codecommit.repositories && codecommit.signedIn",
@@ -228,9 +239,19 @@
           "group": "inline@1"
         },
         {
+          "command": "codecommit.createPullRequest",
+          "when": "view == codecommit.repositories && viewItem =~ /^repository/",
+          "group": "inline@-1"
+        },
+        {
           "command": "codecommit.starRepository",
           "when": "view == codecommit.repositories && viewItem == repository",
           "group": "inline@0"
+        },
+        {
+          "command": "codecommit.createPullRequest",
+          "when": "view == codecommit.repositories && viewItem =~ /^repository/",
+          "group": "0_pr@1"
         },
         {
           "command": "codecommit.unstarRepository",
@@ -280,6 +301,10 @@
         {
           "command": "codecommit.clearSearch",
           "when": "codecommit.searching"
+        },
+        {
+          "command": "codecommit.createPullRequest",
+          "when": "codecommit.signedIn"
         },
         {
           "command": "codecommit.starRepository",

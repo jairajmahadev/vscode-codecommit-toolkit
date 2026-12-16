@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { AuthManager } from './auth/authManager';
 import { CodeCommitService, type Repository } from './codecommit/service';
 import { RepositoryTreeProvider, RepositoryNode } from './views/repoTree';
+import { BlobContentProvider, CreatePullRequestPanel } from './views/createPullRequest';
 import { cloneRepository } from './commands/clone';
 import { WorkspaceRepositories } from './codecommit/workspaceRepos';
 import { AWS_REGIONS } from './regions';
@@ -28,6 +29,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     auth,
     view,
     workspaceRepos,
+    BlobContentProvider.register(service),
     auth.onDidChangeSession(() => {
       if (!auth.isSignedIn) void tree.setSearch('');
       updateViewDescription();
@@ -152,6 +154,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   register('codecommit.unstarRepository', async (arg?: unknown) => {
     const repo = await resolveRepo(arg);
     if (repo) await tree.setStarred(repo, false);
+  });
+
+  register('codecommit.createPullRequest', async (arg?: unknown) => {
+    const repo = await resolveRepo(arg);
+    if (repo) CreatePullRequestPanel.show(context, service, repo);
   });
 
   register('codecommit.cloneRepository', async (arg?: unknown) => {

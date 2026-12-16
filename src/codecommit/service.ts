@@ -3,9 +3,70 @@ import {
   ListRepositoriesCommand,
   BatchGetRepositoriesCommand,
   ListBranchesCommand,
+  GetBranchCommand,
+  GetMergeConflictsCommand,
+  BatchGetCommitsCommand,
+  GetDifferencesCommand,
+  GetBlobCommand,
+  CreatePullRequestCommand,
+  type Commit,
   type RepositoryMetadata,
 } from '@aws-sdk/client-codecommit';
+import { randomUUID } from 'node:crypto';
 import type { AuthManager } from '../auth/authManager';
+
+export interface CommitInfo {
+  id: string;
+  parents: string[];
+  message: string;
+  authorName: string;
+  authorEmail?: string;
+  /** Commit (committer) time in ms since epoch, used for ordering. */
+  time: number;
+  /** Author time in ms since epoch, shown in the UI. */
+  authorTime: number;
+}
+
+export interface FileChange {
+  /** A = added, M = modified, D = deleted */
+  changeType: 'A' | 'M' | 'D';
+  path: string;
+  oldPath?: string;
+  beforeBlobId?: string;
+  afterBlobId?: string;
+}
+
+export interface BranchComparison {
+  baseTip: string;
+  compareTip: string;
+  mergeBase?: string;
+  /** undefined when mergeability couldn't be checked */
+  mergeable?: boolean;
+  commits: CommitInfo[];
+  truncated: boolean;
+  filesChanged: number;
+}
+
+/** CodeCommit dates look like "1484167798 -0800" (git format); ISO strings are accepted too. */
+function parseGitDate(date?: string): number {
+  if (!date) return 0;
+  const seconds = /^(\d+)\s/.exec(date);
+  if (seconds) return Number(seconds[1]) * 1000;
+  const parsed = Date.parse(date);
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+function toCommitInfo(c: Commit): CommitInfo {
+  return {
+    id: c.commitId!,
+    parents: c.parents ?? [],
+    message: c.message ?? '',
+    authorName: c.author?.name ?? 'Unknown',
+    authorEmail: c.author?.email,
+    time: parseGitDate(c.committer?.date ?? c.author?.date),
+    authorTime: parseGitDate(c.author?.date ?? c.committer?.date),
+  };
+}
 
 export type Repository = RepositoryMetadata & {
   repositoryName: string;
@@ -82,6 +143,166 @@ export class CodeCommitService {
     }
     const repos = (await Promise.all(batches)).flat();
     return repos.sort((a, b) => a.repositoryName.localeCompare(b.repositoryName, undefined, { sensitivity: 'base' }));
+  }
+
+  async getBranchTip(repositoryName: string, branchName: string): Promise<string> {
+    const res = await this.api.send(new GetBranchCommand({ repositoryName, branchName }));
+    const id = res.branch?.commitId;
+    if (!id) throw new Error(`Branch ${branchName} has no commits.`);
+    return id;
+  }
+
+  /**
+   * Compares `compare` against `base` the way a pull request would: whether it merges cleanly, the merge base,
+   * and the commits on `compare` that aren't on `base`.
+   */
+  async compareBranches(repositoryName: string, base: string, compare: string): Promise<BranchComparison> {
+    const [baseTip, compareTip] = await Promise.all([
+      this.getBranchTip(repositoryName, base),
+      this.getBranchTip(repositoryName, compare),
+    ]);
+    if (baseTip === compareTip) {
+      return { baseTip, compareTip, mergeBase: baseTip, mergeable: true, commits: [], truncated: false, filesChanged: 0 };
+    }
+
+    let mergeable: boolean | undefined;
+    let mergeBase: string | undefined;
+    try {
+      const res = await this.api.send(
+        new GetMergeConflictsCommand({
+          repositoryName,
+          destinationCommitSpecifier: baseTip,
+          sourceCommitSpecifier: compareTip,
+          mergeOption: 'THREE_WAY_MERGE',
+          maxConflictFiles: 1,
+        }),
+      );
+      mergeable = res.mergeable;
+      mergeBase = res.baseCommitId;
+    } catch {
+      // Not allowed or not computable; fall back to excluding everything reachable from the base tip.
+    }
+
+    const { commits, truncated } = await this.commitsBetween(repositoryName, compareTip, mergeBase ?? baseTip);
+    const filesChanged =
+      commits.length === 0 ? 0 : (await this.getDifferences(repositoryName, mergeBase ?? baseTip, compareTip)).length;
+    return { baseTip, compareTip, mergeBase, mergeable, commits, truncated, filesChanged };
+  }
+
+  /**
+   * Commits reachable from `head` but not from `exclude` (git's `exclude..head`), newest first.
+   * Walks both sides by commit date, the same way git does, so merges from the base branch are excluded.
+   */
+  async commitsBetween(repositoryName: string, head: string, exclude: string, limit = 250): Promise<{ commits: CommitInfo[]; truncated: boolean }> {
+    const cache = new Map<string, CommitInfo>();
+    const fetchCommits = async (ids: string[]) => {
+      const missing = [...new Set(ids)].filter((id) => !cache.has(id));
+      for (let i = 0; i < missing.length; i += 100) {
+        const res = await this.api.send(new BatchGetCommitsCommand({ repositoryName, commitIds: missing.slice(i, i + 100) }));
+        for (const c of res.commits ?? []) {
+          if (c.commitId) cache.set(c.commitId, toCommitInfo(c));
+        }
+      }
+    };
+
+    const excluded = new Set<string>();
+    const included = new Set<string>();
+    const queue: { id: string; exclude: boolean }[] = [
+      { id: head, exclude: false },
+      { id: exclude, exclude: true },
+    ];
+    let visited = 0;
+    let truncated = false;
+    const timeOf = (id: string) => cache.get(id)?.time ?? 0;
+    for (;;) {
+      await fetchCommits(queue.map((q) => q.id));
+      // Keep going while something queued could still be included, or the exclude side hasn't yet walked
+      // past the oldest included commit (it may still turn out to be reachable from the base).
+      let oldestIncluded = Infinity;
+      for (const id of included) oldestIncluded = Math.min(oldestIncluded, timeOf(id));
+      const pending = queue.some(
+        (q) =>
+          (!q.exclude && !excluded.has(q.id) && !included.has(q.id)) ||
+          (q.exclude && !excluded.has(q.id) && timeOf(q.id) >= oldestIncluded),
+      );
+      if (!pending) break;
+      if (visited++ > limit * 4) {
+        truncated = true;
+        break;
+      }
+      // Newest first; on equal times handle the exclude side first.
+      queue.sort((a, b) => timeOf(b.id) - timeOf(a.id) || Number(b.exclude) - Number(a.exclude));
+      const { id, exclude: ex } = queue.shift()!;
+      const commit = cache.get(id);
+      if (ex) {
+        if (excluded.has(id)) continue;
+        excluded.add(id);
+        included.delete(id);
+      } else {
+        if (excluded.has(id) || included.has(id)) continue;
+        included.add(id);
+        if (included.size >= limit) {
+          truncated = true;
+          break;
+        }
+      }
+      for (const parent of commit?.parents ?? []) queue.push({ id: parent, exclude: ex });
+    }
+    const commits = [...included].map((id) => cache.get(id)!).filter(Boolean);
+    commits.sort((a, b) => b.time - a.time);
+    return { commits, truncated };
+  }
+
+  async getCommitParents(repositoryName: string, commitId: string): Promise<string[]> {
+    const res = await this.api.send(new BatchGetCommitsCommand({ repositoryName, commitIds: [commitId] }));
+    return res.commits?.[0]?.parents ?? [];
+  }
+
+  /** Files changed between two commits. `before` undefined means compare against an empty tree (root commit). */
+  async getDifferences(repositoryName: string, before: string | undefined, after: string): Promise<FileChange[]> {
+    const changes: FileChange[] = [];
+    let nextToken: string | undefined;
+    do {
+      const res = await this.api.send(
+        new GetDifferencesCommand({ repositoryName, beforeCommitSpecifier: before, afterCommitSpecifier: after, NextToken: nextToken }),
+      );
+      for (const d of res.differences ?? []) {
+        changes.push({
+          changeType: (d.changeType ?? 'M') as FileChange['changeType'],
+          path: d.afterBlob?.path ?? d.beforeBlob?.path ?? '',
+          oldPath: d.beforeBlob?.path,
+          beforeBlobId: d.beforeBlob?.blobId,
+          afterBlobId: d.afterBlob?.blobId,
+        });
+      }
+      nextToken = res.NextToken;
+    } while (nextToken);
+    return changes.sort((a, b) => a.path.localeCompare(b.path));
+  }
+
+  async getBlob(repositoryName: string, blobId: string): Promise<Uint8Array> {
+    const res = await this.api.send(new GetBlobCommand({ repositoryName, blobId }));
+    return res.content ?? new Uint8Array();
+  }
+
+  async createPullRequest(input: {
+    repositoryName: string;
+    title: string;
+    description?: string;
+    base: string;
+    compare: string;
+  }): Promise<{ pullRequestId: string }> {
+    const res = await this.api.send(
+      new CreatePullRequestCommand({
+        title: input.title,
+        description: input.description || undefined,
+        targets: [{ repositoryName: input.repositoryName, sourceReference: input.compare, destinationReference: input.base }],
+        clientRequestToken: randomUUID(),
+      }),
+    );
+    const id = res.pullRequest?.pullRequestId;
+    if (!id) throw new Error('CodeCommit did not return a pull request ID.');
+    return { pullRequestId: id };
   }
 
   async listBranches(repositoryName: string): Promise<string[]> {

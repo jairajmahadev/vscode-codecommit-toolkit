@@ -42,6 +42,7 @@ Your AWS user/role needs:
 - codecommit:BatchGetRepositories
 - codecommit:ListBranches
 - codecommit:GitPull (for cloning)
+- codecommit:CreatePullRequest, GetBranch, GetMergeConflicts, BatchGetCommits, GetDifferences and GetBlob (for creating pull requests)
 - signin:AuthorizeOAuth2Access and signin:CreateOAuth2Token (only for "Sign in with AWS")
 
 ## License
