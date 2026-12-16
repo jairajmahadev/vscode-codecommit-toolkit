@@ -44,12 +44,26 @@
     "views": {
       "codecommit": [
         {
+          "id": "codecommit.pullRequests",
+          "name": "Pull Requests"
+        },
+        {
           "id": "codecommit.repositories",
           "name": "Repositories"
         }
       ]
     },
     "viewsWelcome": [
+      {
+        "view": "codecommit.pullRequests",
+        "contents": "Sign in to AWS to see your pull requests.\n[Sign in with AWS](command:codecommit.signIn)",
+        "when": "!codecommit.signedIn"
+      },
+      {
+        "view": "codecommit.pullRequests",
+        "contents": "Pull requests are shown for CodeCommit repositories cloned in this window and repositories you star in the Repositories view.\n[Show Pull Requests from All Repositories](command:codecommit.pullRequestsFromAllRepositories)",
+        "when": "codecommit.signedIn && codecommit.prNoScope"
+      },
       {
         "view": "codecommit.repositories",
         "contents": "Sign in to AWS to browse your CodeCommit repositories.\n[Sign in with AWS](command:codecommit.signIn)\nOpens the AWS sign-in page in your browser. Sign in the way you normally sign in to the AWS console.\nUsing IAM Identity Center? [Sign in with your organization](command:codecommit.signInWithSso)\nOr [use an AWS profile](command:codecommit.signInWithProfile) configured on this computer.",
@@ -131,6 +145,51 @@
         "icon": "$(add)"
       },
       {
+        "command": "codecommit.refreshPullRequests",
+        "title": "Refresh Pull Requests",
+        "category": "CodeCommit",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "codecommit.pullRequestsFromAllRepositories",
+        "title": "Show Pull Requests from All Repositories",
+        "category": "CodeCommit"
+      },
+      {
+        "command": "codecommit.pullRequestsFromOpenAndStarred",
+        "title": "Show Pull Requests from Open and Starred Repositories Only",
+        "category": "CodeCommit"
+      },
+      {
+        "command": "codecommit.openPullRequest",
+        "title": "Open Pull Request",
+        "category": "CodeCommit"
+      },
+      {
+        "command": "codecommit.openPullRequestInConsole",
+        "title": "Open in AWS Console",
+        "category": "CodeCommit",
+        "icon": "$(link-external)"
+      },
+      {
+        "command": "codecommit.approvePullRequest",
+        "title": "Approve",
+        "category": "CodeCommit",
+        "icon": "$(check)"
+      },
+      {
+        "command": "codecommit.revokePullRequestApproval",
+        "title": "Revoke Approval",
+        "category": "CodeCommit",
+        "icon": "$(discard)"
+      },
+      {
+        "command": "codecommit.checkoutPullRequest",
+        "title": "Check Out Branch",
+        "category": "CodeCommit",
+        "icon": "$(git-branch)"
+      },
+      {
         "command": "codecommit.starRepository",
         "title": "Star Repository",
         "category": "CodeCommit",
@@ -171,6 +230,26 @@
     ],
     "menus": {
       "view/title": [
+        {
+          "command": "codecommit.createPullRequest",
+          "when": "view == codecommit.pullRequests && codecommit.signedIn",
+          "group": "navigation@0"
+        },
+        {
+          "command": "codecommit.refreshPullRequests",
+          "when": "view == codecommit.pullRequests && codecommit.signedIn",
+          "group": "navigation@1"
+        },
+        {
+          "command": "codecommit.pullRequestsFromAllRepositories",
+          "when": "view == codecommit.pullRequests && codecommit.signedIn && config.codecommit.pullRequests.repositories != all",
+          "group": "1_scope@1"
+        },
+        {
+          "command": "codecommit.pullRequestsFromOpenAndStarred",
+          "when": "view == codecommit.pullRequests && codecommit.signedIn && config.codecommit.pullRequests.repositories == all",
+          "group": "1_scope@1"
+        },
         {
           "command": "codecommit.createPullRequest",
           "when": "view == codecommit.repositories && codecommit.signedIn",
@@ -234,6 +313,56 @@
       ],
       "view/item/context": [
         {
+          "command": "codecommit.createPullRequest",
+          "when": "view == codecommit.pullRequests && viewItem == prRepository",
+          "group": "inline@1"
+        },
+        {
+          "command": "codecommit.createPullRequest",
+          "when": "view == codecommit.pullRequests && viewItem == prRepository",
+          "group": "1_pr@1"
+        },
+        {
+          "command": "codecommit.approvePullRequest",
+          "when": "view == codecommit.pullRequests && viewItem =~ /\\bcanApprove\\b/",
+          "group": "inline@1"
+        },
+        {
+          "command": "codecommit.revokePullRequestApproval",
+          "when": "view == codecommit.pullRequests && viewItem =~ /\\bcanRevoke\\b/",
+          "group": "inline@1"
+        },
+        {
+          "command": "codecommit.checkoutPullRequest",
+          "when": "view == codecommit.pullRequests && viewItem =~ /\\bcanCheckout\\b/",
+          "group": "inline@2"
+        },
+        {
+          "command": "codecommit.openPullRequestInConsole",
+          "when": "view == codecommit.pullRequests && viewItem =~ /^pullRequest\\b/",
+          "group": "inline@3"
+        },
+        {
+          "command": "codecommit.approvePullRequest",
+          "when": "view == codecommit.pullRequests && viewItem =~ /\\bcanApprove\\b/",
+          "group": "1_review@1"
+        },
+        {
+          "command": "codecommit.revokePullRequestApproval",
+          "when": "view == codecommit.pullRequests && viewItem =~ /\\bcanRevoke\\b/",
+          "group": "1_review@1"
+        },
+        {
+          "command": "codecommit.checkoutPullRequest",
+          "when": "view == codecommit.pullRequests && viewItem =~ /\\bcanCheckout\\b/",
+          "group": "2_branch@1"
+        },
+        {
+          "command": "codecommit.openPullRequestInConsole",
+          "when": "view == codecommit.pullRequests && viewItem =~ /^pullRequest\\b/",
+          "group": "3_open@1"
+        },
+        {
           "command": "codecommit.clearSearch",
           "when": "view == codecommit.repositories && viewItem == searchActive",
           "group": "inline@1"
@@ -291,6 +420,23 @@
       ],
       "commandPalette": [
         {
+          "command": "codecommit.refreshPullRequests",
+          "when": "codecommit.signedIn"
+        },
+        {
+          "command": "codecommit.pullRequestsFromAllRepositories",
+          "when": "codecommit.signedIn && config.codecommit.pullRequests.repositories != all"
+        },
+        {
+          "command": "codecommit.pullRequestsFromOpenAndStarred",
+          "when": "codecommit.signedIn && config.codecommit.pullRequests.repositories == all"
+        },
+        { "command": "codecommit.openPullRequest", "when": "false" },
+        { "command": "codecommit.openPullRequestInConsole", "when": "false" },
+        { "command": "codecommit.approvePullRequest", "when": "false" },
+        { "command": "codecommit.revokePullRequestApproval", "when": "false" },
+        { "command": "codecommit.checkoutPullRequest", "when": "false" },
+        {
           "command": "codecommit.switchAccount",
           "when": "codecommit.ssoSession"
         },
@@ -331,6 +477,19 @@
           "type": "string",
           "default": "",
           "description": "AWS region to list CodeCommit repositories from. When empty, the region of the signed-in profile (or us-east-1) is used."
+        },
+        "codecommit.pullRequests.repositories": {
+          "type": "string",
+          "enum": [
+            "openAndStarred",
+            "all"
+          ],
+          "enumDescriptions": [
+            "Repositories cloned in the current window, plus starred repositories.",
+            "Every repository in the region. Slower with many repositories, since CodeCommit lists pull requests one repository at a time."
+          ],
+          "default": "openAndStarred",
+          "description": "Which repositories the Pull Requests view shows pull requests from."
         },
         "codecommit.defaultCloneDirectory": {
           "type": "string",

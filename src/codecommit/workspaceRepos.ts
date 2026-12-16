@@ -6,6 +6,10 @@ export interface WorkspaceRepoRef {
   /** Region from the remote URL; undefined for `codecommit://repo` remotes, which use the profile's region. */
   region?: string;
   localPath: string;
+  /** Name of the git remote pointing at the repository. */
+  remote: string;
+  /** Checked-out branch, undefined when HEAD is detached. */
+  branch?: string;
 }
 
 /**
@@ -37,7 +41,9 @@ interface GitRemote {
 }
 interface GitRepository {
   rootUri: vscode.Uri;
-  state: { remotes: GitRemote[]; onDidChange: vscode.Event<void> };
+  state: { remotes: GitRemote[]; HEAD?: { name?: string }; onDidChange: vscode.Event<void> };
+  fetch(remote?: string, ref?: string): Promise<void>;
+  checkout(treeish: string): Promise<void>;
 }
 interface GitApi {
   repositories: GitRepository[];
@@ -86,6 +92,15 @@ export class WorkspaceRepositories implements vscode.Disposable {
     this.update();
   }
 
+  /** Fetches `branch` from the repository's remote and checks it out in the local clone. */
+  async checkout(ref: WorkspaceRepoRef, branch: string): Promise<void> {
+    const repo = this.git?.repositories.find((r) => r.rootUri.fsPath === ref.localPath);
+    if (!repo) throw new Error(`${ref.localPath} is no longer open in this window.`);
+    await repo.fetch(ref.remote, branch);
+    // Creates a local tracking branch from <remote>/<branch> if there isn't one yet.
+    await repo.checkout(branch);
+  }
+
   dispose(): void {
     this.disposables.forEach((d) => d.dispose());
     this.repoListeners.forEach((d) => d.dispose());
@@ -106,13 +121,14 @@ export class WorkspaceRepositories implements vscode.Disposable {
         for (const url of [remote.fetchUrl, remote.pushUrl]) {
           const parsed = url ? parseCodeCommitRemote(url) : undefined;
           if (parsed && !refs.some((r) => r.name === parsed.name && r.region === parsed.region)) {
-            refs.push({ ...parsed, localPath: repo.rootUri.fsPath });
+            refs.push({ ...parsed, localPath: repo.rootUri.fsPath, remote: remote.name, branch: repo.state.HEAD?.name });
           }
         }
       }
     }
     // Repository state changes fire often (every file change); only notify when the set of repos changes.
-    const key = refs.map((r) => `${r.region ?? ''}/${r.name}`).sort().join('|');
+    // Includes the checked-out branch, so switching branches updates "Current branch" in the Pull Requests view.
+    const key = refs.map((r) => `${r.region ?? ''}/${r.name}@${r.localPath}#${r.branch ?? ''}`).sort().join('|');
     if (key === this.key) return;
     this.key = key;
     this._refs = refs;

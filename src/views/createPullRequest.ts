@@ -44,6 +44,9 @@ type FromWebview =
 /** "Open a pull request" editor tab for one repository. */
 export class CreatePullRequestPanel {
   private static readonly panels = new Map<string, CreatePullRequestPanel>();
+  private static readonly createdEmitter = new vscode.EventEmitter<{ repositoryName: string; pullRequestId: string }>();
+  /** Fires after a pull request was created from any panel. */
+  static readonly onDidCreate = CreatePullRequestPanel.createdEmitter.event;
 
   private readonly panel: vscode.WebviewPanel;
   /** Changed files per commit, as sent to the webview (indexes are used by openDiff). */
@@ -129,7 +132,8 @@ export class CreatePullRequestPanel {
 
     // Last used branches for this repository, if they still exist; otherwise default branch ← first other branch.
     const saved = this.savedBranches[this.key];
-    const fallbackBase = this.repo.defaultBranch && branches.includes(this.repo.defaultBranch) ? this.repo.defaultBranch : branches[0];
+    const fallbackBase =
+      [this.repo.defaultBranch, 'main', 'master'].find((b): b is string => !!b && branches.includes(b)) ?? branches[0];
     const base = saved && branches.includes(saved.base) ? saved.base : fallbackBase;
     const compare =
       saved && branches.includes(saved.compare) ? saved.compare : (branches.find((b) => b !== base) ?? base);
@@ -228,6 +232,7 @@ export class CreatePullRequestPanel {
         [this.key]: { base: msg.base, compare: msg.compare },
       });
       this.post({ type: 'created', pullRequestId, title, base: msg.base, compare: msg.compare });
+      CreatePullRequestPanel.createdEmitter.fire({ repositoryName: this.repo.repositoryName, pullRequestId });
       void vscode.window
         .showInformationMessage(`Pull request #${pullRequestId} created in ${this.repo.repositoryName}.`, 'Open in AWS Console')
         .then((choice) => {
