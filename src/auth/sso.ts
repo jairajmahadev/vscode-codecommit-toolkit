@@ -284,8 +284,10 @@ export async function getValidToken(store: SsoTokenStore, startUrl: string): Pro
       };
       await store.set(refreshed);
       return refreshed;
-    } catch {
-      // fall through: caller must sign in again
+    } catch (err) {
+      // Only a rejected token means signing in again; network problems and throttling are worth a retry.
+      const status = (err as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode ?? 0;
+      if (status < 400 || status >= 500 || status === 429) throw err;
     }
   }
   return undefined;

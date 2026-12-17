@@ -44,7 +44,8 @@ Your AWS user/role needs:
 - codecommit:ListBranches
 - codecommit:GitPull (for cloning)
 - codecommit:CreatePullRequest, GetBranch, GetMergeConflicts, BatchGetCommits, GetDifferences and GetBlob (for creating pull requests)
-- codecommit:ListPullRequests, GetPullRequest, GetPullRequestApprovalStates, EvaluatePullRequestApprovalRules and UpdatePullRequestApprovalState (for the Pull Requests view and approving)
+- codecommit:ListPullRequests, GetPullRequest, GetPullRequestApprovalStates, EvaluatePullRequestApprovalRules, UpdatePullRequestApprovalState, GetCommentsForPullRequest and DescribePullRequestEvents (for the Pull Requests view, the pull request page and approving)
+- codecommit:GetBlobDifferences (optional, for the +/- line counts in a pull request's changed files)
 - sts:GetCallerIdentity (to work out which pull requests are yours). Every identity has this.
 - signin:AuthorizeOAuth2Access and signin:CreateOAuth2Token (only for "Sign in with AWS")
 

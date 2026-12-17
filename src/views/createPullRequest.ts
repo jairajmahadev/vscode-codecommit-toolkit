@@ -1,35 +1,8 @@
 import * as vscode from 'vscode';
-import { randomBytes } from 'node:crypto';
-import type { CodeCommitService, FileChange, Repository } from '../codecommit/service';
+import type { CodeCommitService, Repository } from '../codecommit/service';
+import { CommitFiles, countContributors, toWebviewCommits, toWebviewFiles, webviewPage } from './diffs';
 
-const BLOB_SCHEME = 'codecommit-blob';
 const SAVED_BRANCHES_KEY = 'codecommit.pullRequestBranches';
-
-/** Read-only documents for file contents at a commit, used by the diff editor. */
-export class BlobContentProvider implements vscode.TextDocumentContentProvider {
-  constructor(private readonly service: CodeCommitService) {}
-
-  static register(service: CodeCommitService): vscode.Disposable {
-    return vscode.workspace.registerTextDocumentContentProvider(BLOB_SCHEME, new BlobContentProvider(service));
-  }
-
-  /** `blobId` undefined gives an empty document (the missing side of an added/deleted file). */
-  static uri(repositoryName: string, path: string, blobId: string | undefined, label: string): vscode.Uri {
-    return vscode.Uri.from({
-      scheme: BLOB_SCHEME,
-      path: `/${repositoryName}/${path}`,
-      query: new URLSearchParams({ repo: repositoryName, blob: blobId ?? '', at: label }).toString(),
-    });
-  }
-
-  async provideTextDocumentContent(uri: vscode.Uri): Promise<string> {
-    const params = new URLSearchParams(uri.query);
-    const repo = params.get('repo');
-    const blob = params.get('blob');
-    if (!repo || !blob) return '';
-    return new TextDecoder().decode(await this.service.getBlob(repo, blob));
-  }
-}
 
 type SavedBranches = Record<string, { base: string; compare: string }>;
 
@@ -49,10 +22,7 @@ export class CreatePullRequestPanel {
   static readonly onDidCreate = CreatePullRequestPanel.createdEmitter.event;
 
   private readonly panel: vscode.WebviewPanel;
-  /** Changed files per commit, as sent to the webview (indexes are used by openDiff). */
-  private readonly files = new Map<string, { parent?: string; changes: FileChange[] }>();
-  /** First parent of each commit in the current comparison. */
-  private readonly parents = new Map<string, string | undefined>();
+  private readonly commitFiles: CommitFiles;
   private readonly region: string;
 
   static show(
@@ -76,6 +46,7 @@ export class CreatePullRequestPanel {
     private readonly key: string,
   ) {
     this.region = service.region;
+    this.commitFiles = new CommitFiles(service, repo.repositoryName);
     const media = vscode.Uri.joinPath(context.extensionUri, 'media');
     this.panel = vscode.window.createWebviewPanel(
       'codecommit.createPullRequest',
@@ -148,8 +119,7 @@ export class CreatePullRequestPanel {
     }
     try {
       const result = await this.service.compareBranches(this.repo.repositoryName, base, compare);
-      for (const c of result.commits) this.parents.set(c.id, c.parents[0]);
-      const contributors = new Set(result.commits.map((c) => c.authorEmail || c.authorName)).size;
+      this.commitFiles.addCommits(result.commits);
       this.post({
         type: 'comparison',
         seq,
@@ -157,18 +127,8 @@ export class CreatePullRequestPanel {
         mergeable: result.mergeable,
         truncated: result.truncated,
         filesChanged: result.filesChanged,
-        contributors,
-        // Oldest first, like GitHub.
-        commits: [...result.commits].reverse().map((c) => {
-          const [title, ...body] = c.message.trim().split('\n');
-          return {
-            id: c.id,
-            title,
-            body: body.join('\n').trim(),
-            author: c.authorName,
-            time: c.authorTime,
-          };
-        }),
+        contributors: countContributors(result.commits),
+        commits: toWebviewCommits(result.commits),
       });
     } catch (err) {
       this.post({ type: 'comparison', seq, status: 'error', message: errorMessage(err) });
@@ -177,40 +137,14 @@ export class CreatePullRequestPanel {
 
   private async loadFiles(commitId: string): Promise<void> {
     try {
-      let entry = this.files.get(commitId);
-      if (!entry) {
-        // Changes against the first parent, like `git show` (and GitHub) for merge commits.
-        const parent = this.parents.has(commitId)
-          ? this.parents.get(commitId)
-          : (await this.service.getCommitParents(this.repo.repositoryName, commitId))[0];
-        entry = { parent, changes: await this.service.getDifferences(this.repo.repositoryName, parent, commitId) };
-        this.files.set(commitId, entry);
-      }
-      this.post({
-        type: 'files',
-        commitId,
-        files: entry.changes.map((f) => ({ changeType: f.changeType, path: f.path, oldPath: f.oldPath })),
-      });
+      this.post({ type: 'files', commitId, files: toWebviewFiles(await this.commitFiles.list(commitId)) });
     } catch (err) {
       this.post({ type: 'files', commitId, error: errorMessage(err) });
     }
   }
 
-  private async openDiff(commitId: string, index: number): Promise<void> {
-    const entry = this.files.get(commitId);
-    const change = entry?.changes[index];
-    if (!entry || !change) return;
-    const short = commitId.slice(0, 7);
-    const parentShort = entry.parent?.slice(0, 7) ?? 'empty';
-    const name = this.repo.repositoryName;
-    const left = BlobContentProvider.uri(name, change.oldPath ?? change.path, change.beforeBlobId, parentShort);
-    const right = BlobContentProvider.uri(name, change.path, change.afterBlobId, short);
-    const fileName = change.path.split('/').pop() ?? change.path;
-    const suffix = change.changeType === 'A' ? 'added' : change.changeType === 'D' ? 'deleted' : `${parentShort} ↔ ${short}`;
-    await vscode.commands.executeCommand('vscode.diff', left, right, `${fileName} (${suffix})`, {
-      preview: false,
-      viewColumn: vscode.ViewColumn.Active,
-    });
+  private openDiff(commitId: string, index: number): Promise<void> {
+    return this.commitFiles.openDiff(commitId, index);
   }
 
   private async create(msg: { title: string; description: string; base: string; compare: string }): Promise<void> {
@@ -249,21 +183,11 @@ export class CreatePullRequestPanel {
   }
 
   private html(media: vscode.Uri): string {
-    const webview = this.panel.webview;
-    const nonce = randomBytes(16).toString('base64');
-    const css = webview.asWebviewUri(vscode.Uri.joinPath(media, 'createPullRequest.css'));
-    const js = webview.asWebviewUri(vscode.Uri.joinPath(media, 'createPullRequest.js'));
-    return `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; script-src 'nonce-${nonce}';">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<link rel="stylesheet" href="${css}">
-<title>Open a pull request</title>
-</head>
-<body>
-<main id="app">
+    return webviewPage(this.panel.webview, media, {
+      title: 'Open a pull request',
+      css: 'createPullRequest.css',
+      script: 'createPullRequest.js',
+      body: `<main id="app">
   <h1>Open a pull request</h1>
   <p class="subtitle">Create a new pull request by comparing changes across two branches.</p>
   <div id="fatal" class="fatal" hidden></div>
@@ -292,10 +216,8 @@ export class CreatePullRequestPanel {
 
     <section id="comparison" class="comparison"></section>
   </div>
-</main>
-<script nonce="${nonce}" src="${js}"></script>
-</body>
-</html>`;
+</main>`,
+    });
   }
 }
 
