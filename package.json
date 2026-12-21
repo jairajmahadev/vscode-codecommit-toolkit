@@ -1,9 +1,9 @@
 {
   "name": "codecommit-toolkit",
   "displayName": "CodeCommit Toolkit",
-  "description": "Browse and clone AWS CodeCommit repositories without leaving VS Code.",
+  "description": "Manage AWS CodeCommit repositories without leaving VS Code.",
   "version": "0.0.1",
-  "publisher": "codecommit-toolkit",
+  "publisher": "Jairaj Mahadev",
   "private": true,
   "license": "MIT",
   "repository": {
@@ -44,35 +44,42 @@
     "views": {
       "codecommit": [
         {
+          "id": "codecommit.signInView",
+          "name": "Sign In",
+          "when": "!codecommit.signedIn"
+        },
+        {
           "id": "codecommit.pullRequests",
-          "name": "Pull Requests"
+          "name": "Pull Requests",
+          "when": "codecommit.signedIn"
         },
         {
           "id": "codecommit.repositories",
-          "name": "Repositories"
+          "name": "Repositories",
+          "when": "codecommit.signedIn"
         }
       ]
     },
     "viewsWelcome": [
       {
-        "view": "codecommit.pullRequests",
-        "contents": "Sign in to AWS to see your pull requests.\n[Sign in with AWS](command:codecommit.signIn)",
-        "when": "!codecommit.signedIn"
+        "view": "codecommit.signInView",
+        "contents": "Sign in to AWS to manage your CodeCommit pull requests and repositories.\n[Sign in with AWS](command:codecommit.signIn)\nOpens the AWS sign-in page in your browser.\n[Sign in with Your Organization](command:codecommit.signInWithSso)\nFor IAM Identity Center (SSO). You'll need your organization's start URL.\nAlready set up the AWS CLI? [Use an AWS profile](command:codecommit.signInWithProfile)",
+        "when": "codecommit.ready && !codecommit.sessionExpired"
+      },
+      {
+        "view": "codecommit.signInView",
+        "contents": "Your AWS session has ended.\n[Sign In Again](command:codecommit.signInAgain)\nOr use a different account: [sign in with AWS](command:codecommit.signIn), [your organization](command:codecommit.signInWithSso) or [an AWS profile](command:codecommit.signInWithProfile).",
+        "when": "codecommit.ready && codecommit.sessionExpired"
       },
       {
         "view": "codecommit.pullRequests",
         "contents": "Pull requests are shown for CodeCommit repositories cloned in this window and repositories you star in the Repositories view.\n[Show Pull Requests from All Repositories](command:codecommit.pullRequestsFromAllRepositories)",
-        "when": "codecommit.signedIn && codecommit.prNoScope"
-      },
-      {
-        "view": "codecommit.repositories",
-        "contents": "Sign in to AWS to browse your CodeCommit repositories.\n[Sign in with AWS](command:codecommit.signIn)\nOpens the AWS sign-in page in your browser. Sign in the way you normally sign in to the AWS console.\nUsing IAM Identity Center? [Sign in with your organization](command:codecommit.signInWithSso)\nOr [use an AWS profile](command:codecommit.signInWithProfile) configured on this computer.",
-        "when": "!codecommit.signedIn"
+        "when": "codecommit.prNoScope"
       },
       {
         "view": "codecommit.repositories",
         "contents": "No repositories found in this region.\n[Switch Region](command:codecommit.selectRegion)",
-        "when": "codecommit.signedIn && codecommit.empty"
+        "when": "codecommit.empty"
       }
     ],
     "commands": [
@@ -81,6 +88,11 @@
         "title": "Sign In with AWS (Browser)",
         "category": "CodeCommit",
         "icon": "$(account)"
+      },
+      {
+        "command": "codecommit.signInAgain",
+        "title": "Sign In Again",
+        "category": "CodeCommit"
       },
       {
         "command": "codecommit.signInWithProfile",
@@ -220,6 +232,12 @@
         "icon": "$(link-external)"
       }
     ],
+    "submenus": [
+      {
+        "id": "codecommit.account",
+        "label": "Account"
+      }
+    ],
     "keybindings": [
       {
         "command": "codecommit.searchRepositories",
@@ -286,29 +304,9 @@
           "group": "navigation@0"
         },
         {
-          "command": "codecommit.signIn",
-          "when": "view == codecommit.repositories",
-          "group": "1_auth@1"
-        },
-        {
-          "command": "codecommit.signInWithSso",
-          "when": "view == codecommit.repositories",
-          "group": "1_auth@2"
-        },
-        {
-          "command": "codecommit.signInWithProfile",
-          "when": "view == codecommit.repositories",
-          "group": "1_auth@3"
-        },
-        {
-          "command": "codecommit.switchAccount",
-          "when": "view == codecommit.repositories && codecommit.signedIn && codecommit.ssoSession",
-          "group": "1_auth@4"
-        },
-        {
-          "command": "codecommit.signOut",
-          "when": "view == codecommit.repositories && codecommit.signedIn",
-          "group": "1_auth@5"
+          "submenu": "codecommit.account",
+          "when": "view =~ /^codecommit\\.(pullRequests|repositories)$/",
+          "group": "9_account@1"
         }
       ],
       "view/item/context": [
@@ -420,6 +418,10 @@
       ],
       "commandPalette": [
         {
+          "command": "codecommit.signInAgain",
+          "when": "codecommit.sessionExpired"
+        },
+        {
           "command": "codecommit.refreshPullRequests",
           "when": "codecommit.signedIn"
         },
@@ -431,11 +433,26 @@
           "command": "codecommit.pullRequestsFromOpenAndStarred",
           "when": "codecommit.signedIn && config.codecommit.pullRequests.repositories == all"
         },
-        { "command": "codecommit.openPullRequest", "when": "false" },
-        { "command": "codecommit.openPullRequestInConsole", "when": "false" },
-        { "command": "codecommit.approvePullRequest", "when": "false" },
-        { "command": "codecommit.revokePullRequestApproval", "when": "false" },
-        { "command": "codecommit.checkoutPullRequest", "when": "false" },
+        {
+          "command": "codecommit.openPullRequest",
+          "when": "false"
+        },
+        {
+          "command": "codecommit.openPullRequestInConsole",
+          "when": "false"
+        },
+        {
+          "command": "codecommit.approvePullRequest",
+          "when": "false"
+        },
+        {
+          "command": "codecommit.revokePullRequestApproval",
+          "when": "false"
+        },
+        {
+          "command": "codecommit.checkoutPullRequest",
+          "when": "false"
+        },
         {
           "command": "codecommit.switchAccount",
           "when": "codecommit.ssoSession"
@@ -467,6 +484,29 @@
         {
           "command": "codecommit.showWorkspaceRepositories",
           "when": "codecommit.signedIn && codecommit.hasWorkspaceRepos && codecommit.showAll"
+        }
+      ],
+      "codecommit.account": [
+        {
+          "command": "codecommit.switchAccount",
+          "when": "codecommit.ssoSession",
+          "group": "1_switch@1"
+        },
+        {
+          "command": "codecommit.signIn",
+          "group": "2_signIn@1"
+        },
+        {
+          "command": "codecommit.signInWithSso",
+          "group": "2_signIn@2"
+        },
+        {
+          "command": "codecommit.signInWithProfile",
+          "group": "2_signIn@3"
+        },
+        {
+          "command": "codecommit.signOut",
+          "group": "3_signOut@1"
         }
       ]
     },

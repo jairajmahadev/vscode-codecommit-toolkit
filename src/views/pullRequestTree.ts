@@ -490,7 +490,7 @@ function errorNodes(err: Error): Node[] {
   const nodes: Node[] = [
     new InfoNode(err.message, 'error', `${err.message}\n\nClick to retry.`, { command: 'codecommit.refreshPullRequests', title: 'Retry' }),
   ];
-  if (authProblem) nodes.push(new InfoNode('Sign in again…', 'sign-in', undefined, { command: 'codecommit.signIn', title: 'Sign In' }));
+  if (authProblem) nodes.push(new InfoNode('Sign in again…', 'sign-in', undefined, { command: 'codecommit.signInAgain', title: 'Sign In Again' }));
   return nodes;
 }
 
@@ -499,7 +499,7 @@ function newestFirst(a: PullRequestInfo, b: PullRequestInfo): number {
   return Number(b.id) - Number(a.id) || b.id.localeCompare(a.id);
 }
 
-async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+export async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const results: R[] = new Array(items.length);
   let next = 0;
   const worker = async () => {

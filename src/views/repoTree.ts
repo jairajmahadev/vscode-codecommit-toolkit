@@ -335,7 +335,7 @@ function errorNodes(err: unknown): Node[] {
     new MessageNode(message, 'error', { command: 'codecommit.refresh', title: 'Retry' }, `${message}\n\nClick to retry.`),
   ];
   if (authProblem) {
-    nodes.push(new MessageNode('Sign in again…', 'sign-in', { command: 'codecommit.signIn', title: 'Sign In' }));
+    nodes.push(new MessageNode('Sign in again…', 'sign-in', { command: 'codecommit.signInAgain', title: 'Sign In Again' }));
   }
   return nodes;
 }

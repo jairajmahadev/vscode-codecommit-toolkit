@@ -8,12 +8,17 @@ import {
   BatchGetCommitsCommand,
   GetDifferencesCommand,
   GetBlobCommand,
+  GetBlobDifferencesCommand,
+  type GetBlobDifferencesCommandOutput,
   CreatePullRequestCommand,
   ListPullRequestsCommand,
   GetPullRequestCommand,
   GetPullRequestApprovalStatesCommand,
   EvaluatePullRequestApprovalRulesCommand,
   UpdatePullRequestApprovalStateCommand,
+  GetCommentsForPullRequestCommand,
+  DescribePullRequestEventsCommand,
+  type DescribePullRequestEventsCommandOutput,
   type Commit,
   type RepositoryMetadata,
 } from '@aws-sdk/client-codecommit';
@@ -41,6 +46,11 @@ export interface FileChange {
   afterBlobId?: string;
 }
 
+export interface LineCounts {
+  added: number;
+  deleted: number;
+}
+
 export interface BranchComparison {
   baseTip: string;
   compareTip: string;
@@ -50,6 +60,8 @@ export interface BranchComparison {
   commits: CommitInfo[];
   truncated: boolean;
   filesChanged: number;
+  /** Files changed between the merge base (or base tip) and the compare tip. */
+  files: FileChange[];
 }
 
 /** CodeCommit dates look like "1484167798 -0800" (git format); ISO strings are accepted too. */
@@ -166,32 +178,49 @@ export class CodeCommitService {
       this.getBranchTip(repositoryName, base),
       this.getBranchTip(repositoryName, compare),
     ]);
+    return this.compareCommits(repositoryName, baseTip, compareTip, { checkMergeable: true });
+  }
+
+  /**
+   * Compares two commits like a pull request: commits on `compareTip` that aren't on `baseTip`, files changed since
+   * the merge base, and (optionally) whether they merge cleanly. Pass a known `mergeBase` to skip looking it up.
+   */
+  async compareCommits(
+    repositoryName: string,
+    baseTip: string,
+    compareTip: string,
+    options: { checkMergeable: boolean; mergeBase?: string },
+  ): Promise<BranchComparison> {
     if (baseTip === compareTip) {
-      return { baseTip, compareTip, mergeBase: baseTip, mergeable: true, commits: [], truncated: false, filesChanged: 0 };
+      return { baseTip, compareTip, mergeBase: baseTip, mergeable: true, commits: [], truncated: false, filesChanged: 0, files: [] };
     }
 
     let mergeable: boolean | undefined;
-    let mergeBase: string | undefined;
-    try {
-      const res = await this.api.send(
-        new GetMergeConflictsCommand({
-          repositoryName,
-          destinationCommitSpecifier: baseTip,
-          sourceCommitSpecifier: compareTip,
-          mergeOption: 'THREE_WAY_MERGE',
-          maxConflictFiles: 1,
-        }),
-      );
-      mergeable = res.mergeable;
-      mergeBase = res.baseCommitId;
-    } catch {
-      // Not allowed or not computable; fall back to excluding everything reachable from the base tip.
+    let mergeBase = options.mergeBase;
+    if (options.checkMergeable || !mergeBase) {
+      try {
+        const res = await this.api.send(
+          new GetMergeConflictsCommand({
+            repositoryName,
+            destinationCommitSpecifier: baseTip,
+            sourceCommitSpecifier: compareTip,
+            mergeOption: 'THREE_WAY_MERGE',
+            maxConflictFiles: 1,
+          }),
+        );
+        mergeable = res.mergeable;
+        mergeBase = mergeBase ?? res.baseCommitId;
+      } catch {
+        // Not allowed or not computable; fall back to excluding everything reachable from the base tip.
+      }
     }
 
-    const { commits, truncated } = await this.commitsBetween(repositoryName, compareTip, mergeBase ?? baseTip);
-    const filesChanged =
-      commits.length === 0 ? 0 : (await this.getDifferences(repositoryName, mergeBase ?? baseTip, compareTip)).length;
-    return { baseTip, compareTip, mergeBase, mergeable, commits, truncated, filesChanged };
+    const exclude = mergeBase ?? baseTip;
+    const [{ commits, truncated }, files] = await Promise.all([
+      this.commitsBetween(repositoryName, compareTip, exclude),
+      exclude === compareTip ? Promise.resolve([]) : this.getDifferences(repositoryName, exclude, compareTip),
+    ]);
+    return { baseTip, compareTip, mergeBase, mergeable, commits, truncated, filesChanged: files.length, files };
   }
 
   /**
@@ -285,6 +314,36 @@ export class CodeCommitService {
     return changes.sort((a, b) => a.path.localeCompare(b.path));
   }
 
+  /** Lines added and deleted by a file change; undefined for binary files. */
+  async getLineCounts(repositoryName: string, change: FileChange): Promise<LineCounts | undefined> {
+    const { beforeBlobId, afterBlobId } = change;
+    if (beforeBlobId === afterBlobId) return { added: 0, deleted: 0 }; // e.g. only the file mode changed
+    // The API needs an "after" blob, so a deleted file is compared as if it were added and the result swapped.
+    const isDeletion = !afterBlobId;
+    const counts = { added: 0, deleted: 0 };
+    let nextToken: string | undefined;
+    do {
+      const res: GetBlobDifferencesCommandOutput = await this.api.send(
+        new GetBlobDifferencesCommand({
+          repositoryName,
+          beforeBlobId: isDeletion ? undefined : beforeBlobId,
+          afterBlobId: afterBlobId ?? beforeBlobId,
+          contextLines: 0,
+          NextToken: nextToken,
+        }),
+      );
+      if (res.isBinary) return undefined;
+      for (const hunk of res.hunks ?? []) {
+        for (const line of hunk.changes ?? []) {
+          if (line.type === 'ADD') counts.added++;
+          else if (line.type === 'DELETE') counts.deleted++;
+        }
+      }
+      nextToken = res.NextToken;
+    } while (nextToken);
+    return isDeletion ? { added: 0, deleted: counts.added } : counts;
+  }
+
   async getBlob(repositoryName: string, blobId: string): Promise<Uint8Array> {
     const res = await this.api.send(new GetBlobCommand({ repositoryName, blobId }));
     return res.content ?? new Uint8Array();
@@ -365,6 +424,7 @@ export class CodeCommitService {
       destination: shortRef(target.destinationReference),
       sourceCommit: target.sourceCommit,
       destinationCommit: target.destinationCommit,
+      mergeBase: target.mergeBase,
       authorArn: pr.authorArn ?? '',
       creationDate: pr.creationDate,
       lastActivityDate: pr.lastActivityDate ?? pr.creationDate,
@@ -398,6 +458,58 @@ export class CodeCommitService {
     return info;
   }
 
+  /** Comments (general and on files) and events of a pull request, oldest first. */
+  async getPullRequestActivity(pullRequestId: string): Promise<{ comments: PullRequestComment[]; events: PullRequestEventInfo[] }> {
+    const comments: PullRequestComment[] = [];
+    let nextToken: string | undefined;
+    do {
+      const res = await this.api.send(new GetCommentsForPullRequestCommand({ pullRequestId, nextToken, maxResults: 100 }));
+      for (const thread of res.commentsForPullRequestData ?? []) {
+        for (const c of thread.comments ?? []) {
+          if (!c.commentId) continue;
+          comments.push({
+            id: c.commentId,
+            content: c.deleted ? '' : (c.content ?? ''),
+            deleted: c.deleted ?? false,
+            authorArn: c.authorArn ?? '',
+            date: c.creationDate,
+            inReplyTo: c.inReplyTo,
+            filePath: thread.location?.filePath,
+            line: thread.location?.filePosition,
+            afterCommitId: thread.afterCommitId,
+          });
+        }
+      }
+      nextToken = res.nextToken;
+    } while (nextToken);
+
+    const events: PullRequestEventInfo[] = [];
+    nextToken = undefined;
+    do {
+      const res: DescribePullRequestEventsCommandOutput = await this.api.send(new DescribePullRequestEventsCommand({ pullRequestId, nextToken, maxResults: 100 }));
+      for (const e of res.pullRequestEvents ?? []) {
+        events.push({
+          type: e.pullRequestEventType ?? '',
+          date: e.eventDate,
+          actorArn: e.actorArn ?? '',
+          approvalStatus: e.approvalStateChangedEventMetadata?.approvalStatus,
+          status: e.pullRequestStatusChangedEventMetadata?.pullRequestStatus,
+          beforeCommitId: e.pullRequestSourceReferenceUpdatedEventMetadata?.beforeCommitId,
+          afterCommitId: e.pullRequestSourceReferenceUpdatedEventMetadata?.afterCommitId,
+          ruleName: e.approvalRuleEventMetadata?.approvalRuleName,
+          overrideStatus: e.approvalRuleOverriddenEventMetadata?.overrideStatus,
+          mergeOption: e.pullRequestMergedStateChangedEventMetadata?.mergeMetadata?.mergeOption,
+        });
+      }
+      nextToken = res.nextToken;
+    } while (nextToken);
+
+    const time = (d?: Date) => d?.getTime() ?? 0;
+    comments.sort((a, b) => time(a.date) - time(b.date));
+    events.sort((a, b) => time(a.date) - time(b.date));
+    return { comments, events };
+  }
+
   async setApproval(pullRequestId: string, revisionId: string, approve: boolean): Promise<void> {
     await this.api.send(
       new UpdatePullRequestApprovalStateCommand({ pullRequestId, revisionId, approvalState: approve ? 'APPROVE' : 'REVOKE' }),
@@ -416,6 +528,32 @@ export class CodeCommitService {
   }
 }
 
+export interface PullRequestComment {
+  id: string;
+  content: string;
+  deleted: boolean;
+  authorArn: string;
+  date?: Date;
+  inReplyTo?: string;
+  /** Set for comments on a file (and line) rather than on the pull request as a whole. */
+  filePath?: string;
+  line?: number;
+  afterCommitId?: string;
+}
+
+export interface PullRequestEventInfo {
+  type: string;
+  date?: Date;
+  actorArn: string;
+  approvalStatus?: string;
+  status?: string;
+  beforeCommitId?: string;
+  afterCommitId?: string;
+  ruleName?: string;
+  overrideStatus?: string;
+  mergeOption?: string;
+}
+
 export interface PullRequestInfo {
   id: string;
   title: string;
@@ -429,6 +567,7 @@ export interface PullRequestInfo {
   destination: string;
   sourceCommit?: string;
   destinationCommit?: string;
+  mergeBase?: string;
   authorArn: string;
   creationDate?: Date;
   lastActivityDate?: Date;
