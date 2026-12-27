@@ -8,6 +8,7 @@ import { BlobContentProvider } from './views/diffs';
 import { PullRequestTreeProvider, PullRequestNode, PullRequestRepoNode } from './views/pullRequestTree';
 import { cloneRepository } from './commands/clone';
 import { WorkspaceRepositories } from './codecommit/workspaceRepos';
+import { ConsoleLinks, pullRequestUrl, repositoryUrl } from './consoleLinks';
 import { AWS_REGIONS } from './regions';
 
 const DEFAULT_REGION = 'us-east-1';
@@ -18,6 +19,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.workspace.getConfiguration('codecommit').get<string>('region')?.trim() || auth.sessionRegion || DEFAULT_REGION;
 
   const service = new CodeCommitService(auth, getRegion);
+  const consoleLinks = new ConsoleLinks(auth, context.globalState);
   const workspaceRepos = new WorkspaceRepositories();
   const tree = new RepositoryTreeProvider(auth, service, workspaceRepos, context.workspaceState, context.globalState);
   const view = vscode.window.createTreeView('codecommit.repositories', { treeDataProvider: tree, showCollapseAll: true });
@@ -210,14 +212,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   register('codecommit.createPullRequest', async (arg?: unknown) => {
     const repo = await resolveRepo(arg);
-    if (repo) CreatePullRequestPanel.show(context, service, repo);
+    if (repo) CreatePullRequestPanel.show(context, service, repo, consoleLinks);
   });
 
   // ---- Pull requests ----
-  const prConsoleUrl = (repositoryName: string, id: string) => {
-    const region = getRegion();
-    return `https://${region}.console.aws.amazon.com/codesuite/codecommit/repositories/${encodeURIComponent(repositoryName)}/pull-requests/${id}/details?region=${region}`;
-  };
+  const openPrInConsole = (repositoryName: string, id: string) =>
+    consoleLinks.open(pullRequestUrl(getRegion(), repositoryName, id));
   const asPrNode = (arg: unknown): PullRequestNode => {
     if (arg instanceof PullRequestNode) return arg;
     throw new Error('Select a pull request in the Pull Requests view.');
@@ -239,7 +239,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     getCallerArn: () => auth.getCallerArn().catch(() => undefined),
     localClone: (repositoryName) => prTree.localClone(repositoryName),
     checkout: (clone, branch) => workspaceRepos.checkout(clone, branch),
-    consoleUrl: prConsoleUrl,
+    openInConsole: openPrInConsole,
     pullRequestChanged: (id) => void prTree.reloadPullRequest(id).catch(() => prTree.refresh()),
   };
   register('codecommit.openPullRequest', (arg?: unknown) => {
@@ -248,7 +248,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   });
   register('codecommit.openPullRequestInConsole', async (arg?: unknown) => {
     const { pr } = asPrNode(arg);
-    await vscode.env.openExternal(vscode.Uri.parse(prConsoleUrl(pr.repositoryName, pr.id)));
+    await openPrInConsole(pr.repositoryName, pr.id);
   });
 
   const setApproval = async (arg: unknown, approve: boolean) => {
@@ -321,9 +321,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   register('codecommit.openInConsole', async (arg?: unknown) => {
     const repo = await resolveRepo(arg);
     if (!repo) return;
-    const region = getRegion();
-    const url = `https://${region}.console.aws.amazon.com/codesuite/codecommit/repositories/${encodeURIComponent(repo.repositoryName)}/browse?region=${region}`;
-    await vscode.env.openExternal(vscode.Uri.parse(url));
+    await consoleLinks.open(repositoryUrl(getRegion(), repo.repositoryName));
   });
 
   await tree.updateContext();

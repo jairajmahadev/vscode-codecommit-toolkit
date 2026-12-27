@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import type { CodeCommitService, Repository } from '../codecommit/service';
+import { pullRequestUrl, type ConsoleLinks } from '../consoleLinks';
 import { CommitFiles, countContributors, toWebviewCommits, toWebviewFiles, webviewPage } from './diffs';
 
 const SAVED_BRANCHES_KEY = 'codecommit.pullRequestBranches';
@@ -29,6 +30,7 @@ export class CreatePullRequestPanel {
     context: vscode.ExtensionContext,
     service: CodeCommitService,
     repo: Repository,
+    links: ConsoleLinks,
   ): void {
     const key = `${service.region}/${repo.repositoryName}`;
     const existing = CreatePullRequestPanel.panels.get(key);
@@ -36,7 +38,7 @@ export class CreatePullRequestPanel {
       existing.panel.reveal();
       return;
     }
-    CreatePullRequestPanel.panels.set(key, new CreatePullRequestPanel(context, service, repo, key));
+    CreatePullRequestPanel.panels.set(key, new CreatePullRequestPanel(context, service, repo, key, links));
   }
 
   private constructor(
@@ -44,6 +46,7 @@ export class CreatePullRequestPanel {
     private readonly service: CodeCommitService,
     private readonly repo: Repository,
     private readonly key: string,
+    private readonly links: ConsoleLinks,
   ) {
     this.region = service.region;
     this.commitFiles = new CommitFiles(service, repo.repositoryName);
@@ -83,7 +86,7 @@ export class CreatePullRequestPanel {
       case 'create':
         return this.create(msg);
       case 'openInConsole':
-        await vscode.env.openExternal(vscode.Uri.parse(this.consoleUrl(msg.pullRequestId)));
+        await this.openInConsole(msg.pullRequestId);
         return;
     }
   }
@@ -170,16 +173,15 @@ export class CreatePullRequestPanel {
       void vscode.window
         .showInformationMessage(`Pull request #${pullRequestId} created in ${this.repo.repositoryName}.`, 'Open in AWS Console')
         .then((choice) => {
-          if (choice) void vscode.env.openExternal(vscode.Uri.parse(this.consoleUrl(pullRequestId)));
+          if (choice) void this.openInConsole(pullRequestId);
         });
     } catch (err) {
       this.post({ type: 'createFailed', message: errorMessage(err) });
     }
   }
 
-  private consoleUrl(pullRequestId: string): string {
-    const r = this.region;
-    return `https://${r}.console.aws.amazon.com/codesuite/codecommit/repositories/${encodeURIComponent(this.repo.repositoryName)}/pull-requests/${pullRequestId}/details?region=${r}`;
+  private openInConsole(pullRequestId: string): Promise<void> {
+    return this.links.open(pullRequestUrl(this.region, this.repo.repositoryName, pullRequestId));
   }
 
   private html(media: vscode.Uri): string {
