@@ -20,6 +20,8 @@
   /** Whether the current base/compare pair can be turned into a PR. */
   let comparable = false;
   let creating = false;
+  /** Title filled in from the latest commit. Replaced when the branches change, unless the user edited it. */
+  let autoTitle = '';
 
   function setStatus(/** @type {string} */ kind, /** @type {string} */ html) {
     status.className = `status status-${kind}`;
@@ -45,7 +47,14 @@
     select.value = value;
   }
 
-  function renderComparison(msg) {
+  function suggestTitle(/** @type {string} */ value) {
+    if (title.value.trim() && title.value !== autoTitle) return;
+    title.value = autoTitle = value;
+    updateCreateButton();
+    vscode.setState({ ...vscode.getState(), title: title.value, autoTitle });
+  }
+
+  function renderComparison(/** @type {any} */ msg) {
     if (msg.status === 'same') {
       setStatus('neutral', '<strong>Choose different branches.</strong> base and compare are the same branch.');
       return;
@@ -63,6 +72,9 @@
     }
 
     comparable = true;
+    // Commits arrive oldest first, so the last one is the latest.
+    const latest = msg.commits[msg.commits.length - 1];
+    if (latest) suggestTitle(latest.title);
     updateCreateButton();
     if (msg.mergeable === true) {
       setStatus('ok', `${ICONS.check}<strong>Able to merge.</strong> These branches can be automatically merged.`);
@@ -82,7 +94,7 @@
     });
   }
 
-  function renderCreated(msg) {
+  function renderCreated(/** @type {any} */ msg) {
     $('form').hidden = true;
     const created = $('created');
     created.hidden = false;
@@ -98,9 +110,9 @@
     $('another').addEventListener('click', () => {
       created.hidden = true;
       $('form').hidden = false;
-      title.value = '';
+      title.value = autoTitle = '';
       description.value = '';
-      vscode.setState({ ...vscode.getState(), title: '', description: '' });
+      vscode.setState({ ...vscode.getState(), title: '', autoTitle: '', description: '' });
       requestComparison();
       title.focus();
     });
@@ -147,6 +159,7 @@
         fillSelect(base, msg.branches, pick(state.base, msg.base));
         fillSelect(compare, msg.branches, pick(state.compare, msg.compare));
         title.value = state.title || '';
+        autoTitle = state.autoTitle || '';
         description.value = state.description || '';
         $('content').hidden = false;
         requestComparison();
