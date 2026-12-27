@@ -2,8 +2,13 @@ import * as vscode from 'vscode';
 import { AuthManager } from './auth/authManager';
 import { CodeCommitService, type Repository } from './codecommit/service';
 import { RepositoryTreeProvider, RepositoryNode } from './views/repoTree';
+import { CreatePullRequestPanel } from './views/createPullRequest';
+import { PullRequestPanel, type PullRequestPanelHost } from './views/pullRequestPanel';
+import { BlobContentProvider } from './views/diffs';
+import { PullRequestTreeProvider, PullRequestNode, PullRequestRepoNode } from './views/pullRequestTree';
 import { cloneRepository } from './commands/clone';
 import { WorkspaceRepositories } from './codecommit/workspaceRepos';
+import { ConsoleLinks, pullRequestUrl, repositoryUrl } from './consoleLinks';
 import { AWS_REGIONS } from './regions';
 
 const DEFAULT_REGION = 'us-east-1';
@@ -14,9 +19,34 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.workspace.getConfiguration('codecommit').get<string>('region')?.trim() || auth.sessionRegion || DEFAULT_REGION;
 
   const service = new CodeCommitService(auth, getRegion);
+  const consoleLinks = new ConsoleLinks(auth, context.globalState);
   const workspaceRepos = new WorkspaceRepositories();
   const tree = new RepositoryTreeProvider(auth, service, workspaceRepos, context.workspaceState, context.globalState);
   const view = vscode.window.createTreeView('codecommit.repositories', { treeDataProvider: tree, showCollapseAll: true });
+
+  const prTree = new PullRequestTreeProvider(
+    auth,
+    service,
+    workspaceRepos,
+    (region) => tree.starredNames(region),
+    () => service.listRepositoryNames(),
+  );
+  const prView = vscode.window.createTreeView('codecommit.pullRequests', { treeDataProvider: prTree, showCollapseAll: true });
+  const updatePrView = () => {
+    const n = prTree.reviewCount;
+    prView.badge = auth.isSignedIn && n > 0 ? { value: n, tooltip: `${n} pull ${n === 1 ? 'request' : 'requests'} waiting for your review` } : undefined;
+    prView.description = auth.isSignedIn
+      ? `${getRegion()} · ${prTree.scope === 'all' ? 'all repositories' : 'open & starred repos'}`
+      : undefined;
+  };
+  // Reload pull requests only when the set of scanned repositories changes, not on every branch switch.
+  const prScopeKey = () => workspaceRepos.refs.map((r) => `${r.region ?? ''}/${r.name}`).sort().join('|');
+  let lastPrScopeKey = prScopeKey();
+  const PR_STALE_MS = 2 * 60_000;
+  const PR_POLL_MS = 5 * 60_000;
+  const poll = setInterval(() => {
+    if (prView.visible && auth.isSignedIn && prTree.age > PR_POLL_MS - 5_000) prTree.refresh();
+  }, PR_POLL_MS);
 
   const updateViewDescription = () => {
     view.description = auth.isSignedIn
@@ -28,20 +58,47 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     auth,
     view,
     workspaceRepos,
+    prTree,
+    prView,
+    { dispose: () => clearInterval(poll) },
+    BlobContentProvider.register(service),
+    // Always empty, so VS Code shows its sign-in welcome content (package.json, viewsWelcome).
+    vscode.window.registerTreeDataProvider('codecommit.signInView', {
+      getChildren: () => [],
+      getTreeItem: (item: vscode.TreeItem) => item,
+    }),
     auth.onDidChangeSession(() => {
       if (!auth.isSignedIn) void tree.setSearch('');
       updateViewDescription();
       tree.refresh();
+      prTree.refresh();
+      updatePrView();
     }),
     workspaceRepos.onDidChange(async () => {
       await tree.updateContext();
       updateViewDescription();
       tree.rerender();
+      const key = prScopeKey();
+      if (key !== lastPrScopeKey && prTree.scope === 'openAndStarred') prTree.refresh();
+      else prTree.rerender(); // e.g. checked-out branch changed: update "Current branch"
+      lastPrScopeKey = key;
     }),
+    tree.onDidChangeStars(() => {
+      if (prTree.scope === 'openAndStarred') prTree.refresh();
+    }),
+    prTree.onDidLoad(updatePrView),
+    prView.onDidChangeVisibility((e) => {
+      if (e.visible && prTree.age > PR_STALE_MS) prTree.refresh();
+    }),
+    CreatePullRequestPanel.onDidCreate(() => prTree.refresh()),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('codecommit.region')) {
         updateViewDescription();
         tree.refresh();
+      }
+      if (e.affectsConfiguration('codecommit.region') || e.affectsConfiguration('codecommit.pullRequests.repositories')) {
+        prTree.refresh();
+        updatePrView();
       }
     }),
   );
@@ -49,10 +106,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   /** Resolves the repository a command applies to: the clicked tree item, or a quick pick. */
   const resolveRepo = async (arg: unknown): Promise<Repository | undefined> => {
     if (arg instanceof RepositoryNode) return arg.repo;
-    if (!auth.isSignedIn) {
-      await auth.signIn();
-      if (!auth.isSignedIn) return undefined;
+    if (arg instanceof PullRequestRepoNode) {
+      const name = arg.repositoryName;
+      return tree.repositories.find((r) => r.repositoryName === name) ?? { repositoryName: name };
     }
+    if (!(await auth.ensureSignedIn())) return undefined;
     const repos = tree.repositories.length ? tree.repositories : await service.listRepositories();
     if (repos.length === 0) {
       void vscode.window.showInformationMessage(`No CodeCommit repositories found in ${getRegion()}.`);
@@ -69,6 +127,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     context.subscriptions.push(vscode.commands.registerCommand(id, (...args) => runSafely(() => fn(...args))));
 
   register('codecommit.signIn', () => auth.signIn());
+  register('codecommit.signInAgain', () => auth.signInAgain());
   register('codecommit.signInWithProfile', () => auth.signInWithProfile());
   register('codecommit.signInWithSso', () => auth.signInWithSso());
   register('codecommit.switchAccount', () => auth.switchAccount());
@@ -84,10 +143,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   // Search bar: filters the list live as you type; Enter keeps the search, Escape restores the previous one.
   register('codecommit.searchRepositories', async () => {
-    if (!auth.isSignedIn) {
-      await auth.signIn();
-      if (!auth.isSignedIn) return;
-    }
+    if (!(await auth.ensureSignedIn())) return;
     if (!view.visible) await vscode.commands.executeCommand('codecommit.repositories.focus');
 
     const previous = tree.searchQuery;
@@ -154,6 +210,88 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     if (repo) await tree.setStarred(repo, false);
   });
 
+  register('codecommit.createPullRequest', async (arg?: unknown) => {
+    const repo = await resolveRepo(arg);
+    if (repo) CreatePullRequestPanel.show(context, service, repo, consoleLinks);
+  });
+
+  // ---- Pull requests ----
+  const openPrInConsole = (repositoryName: string, id: string) =>
+    consoleLinks.open(pullRequestUrl(getRegion(), repositoryName, id));
+  const asPrNode = (arg: unknown): PullRequestNode => {
+    if (arg instanceof PullRequestNode) return arg;
+    throw new Error('Select a pull request in the Pull Requests view.');
+  };
+
+  register('codecommit.refreshPullRequests', () => prTree.refresh());
+  register('codecommit.pullRequestsFromAllRepositories', () =>
+    vscode.workspace.getConfiguration('codecommit').update('pullRequests.repositories', 'all', vscode.ConfigurationTarget.Global),
+  );
+  register('codecommit.pullRequestsFromOpenAndStarred', () =>
+    vscode.workspace
+      .getConfiguration('codecommit')
+      .update('pullRequests.repositories', 'openAndStarred', vscode.ConfigurationTarget.Global),
+  );
+
+  const prPanelHost: PullRequestPanelHost = {
+    extensionUri: context.extensionUri,
+    service,
+    getCallerArn: () => auth.getCallerArn().catch(() => undefined),
+    localClone: (repositoryName) => prTree.localClone(repositoryName),
+    checkout: (clone, branch) => workspaceRepos.checkout(clone, branch),
+    openInConsole: openPrInConsole,
+    pullRequestChanged: (id) => void prTree.reloadPullRequest(id).catch(() => prTree.refresh()),
+  };
+  register('codecommit.openPullRequest', (arg?: unknown) => {
+    const { pr } = asPrNode(arg);
+    PullRequestPanel.show(prPanelHost, pr.id, pr.title);
+  });
+  register('codecommit.openPullRequestInConsole', async (arg?: unknown) => {
+    const { pr } = asPrNode(arg);
+    await openPrInConsole(pr.repositoryName, pr.id);
+  });
+
+  const setApproval = async (arg: unknown, approve: boolean) => {
+    const { pr } = asPrNode(arg);
+    await vscode.window.withProgress(
+      { location: { viewId: 'codecommit.pullRequests' }, title: approve ? 'Approving…' : 'Revoking approval…' },
+      async () => {
+        try {
+          await service.setApproval(pr.id, pr.revisionId, approve);
+        } catch (err) {
+          // The PR was updated since it was loaded: reload so the user sees the new revision.
+          if ((err as Error).name === 'RevisionIdRequiredException' || /revision/i.test((err as Error).message)) {
+            await prTree.reloadPullRequest(pr.id);
+            throw new Error(`Pull request #${pr.id} was updated. Review the latest changes, then try again.`);
+          }
+          throw err;
+        }
+        await prTree.reloadPullRequest(pr.id);
+      },
+    );
+    PullRequestPanel.refreshIfOpen(getRegion(), pr.id);
+    void vscode.window.setStatusBarMessage(
+      `$(check) ${approve ? 'Approved' : 'Revoked approval for'} pull request #${pr.id}`,
+      4000,
+    );
+  };
+  register('codecommit.approvePullRequest', (arg?: unknown) => setApproval(arg, true));
+  register('codecommit.revokePullRequestApproval', (arg?: unknown) => setApproval(arg, false));
+
+  register('codecommit.checkoutPullRequest', async (arg?: unknown) => {
+    const { pr } = asPrNode(arg);
+    const clone = prTree.localClone(pr.repositoryName);
+    if (!clone) {
+      void vscode.window.showInformationMessage(`${pr.repositoryName} isn't cloned in this window. Clone it first to check out branches.`);
+      return;
+    }
+    await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: `Checking out ${pr.source} in ${pr.repositoryName}…` },
+      () => workspaceRepos.checkout(clone, pr.source),
+    );
+    void vscode.window.setStatusBarMessage(`$(git-branch) Checked out ${pr.source}`, 4000);
+  });
+
   register('codecommit.cloneRepository', async (arg?: unknown) => {
     const repo = await resolveRepo(arg);
     if (repo) await cloneRepository(repo, auth);
@@ -183,14 +321,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   register('codecommit.openInConsole', async (arg?: unknown) => {
     const repo = await resolveRepo(arg);
     if (!repo) return;
-    const region = getRegion();
-    const url = `https://${region}.console.aws.amazon.com/codesuite/codecommit/repositories/${encodeURIComponent(repo.repositoryName)}/browse?region=${region}`;
-    await vscode.env.openExternal(vscode.Uri.parse(url));
+    await consoleLinks.open(repositoryUrl(getRegion(), repo.repositoryName));
   });
 
   await tree.updateContext();
   await auth.restore();
+  // Until now the sign-in view stays blank, so it doesn't flash its buttons when a saved session exists.
+  await vscode.commands.executeCommand('setContext', 'codecommit.ready', true);
   updateViewDescription();
+  updatePrView();
   // Don't block activation on the Git extension; the view updates when it reports repositories.
   void workspaceRepos.initialize();
 }

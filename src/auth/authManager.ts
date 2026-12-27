@@ -55,15 +55,26 @@ const LAST_SSO_REGION_KEY = 'codecommit.lastSsoRegion';
 const DEFAULT_SIGNIN_REGION = 'us-east-1';
 const CREDENTIAL_REFRESH_BUFFER_MS = 5 * 60_000;
 
+interface SsoTarget {
+  startUrl: string;
+  ssoRegion: string;
+  profile?: ProfileInfo;
+  /** Sign back in to this account and role instead of asking. */
+  keep?: { accountId: string; accountName?: string; roleName: string; profile?: string; region?: string };
+}
+
 export class AuthManager implements vscode.Disposable {
   private readonly store: SsoTokenStore;
   private readonly emitter = new vscode.EventEmitter<void>();
   readonly onDidChangeSession = this.emitter.event;
 
   private _session?: Session;
+  /** The saved session can no longer get credentials; kept so "Sign in again" can reuse its details. */
+  private expired = false;
   private provider?: AwsCredentialIdentityProvider;
   private cached?: AwsCredentialIdentity;
   private inflight?: Promise<AwsCredentialIdentity>;
+  private callerArn?: Promise<string>;
 
   constructor(private readonly ctx: vscode.ExtensionContext) {
     this.store = new SsoTokenStore(ctx.secrets);
@@ -78,7 +89,7 @@ export class AuthManager implements vscode.Disposable {
   }
 
   get isSignedIn(): boolean {
-    return !!this._session;
+    return !!this._session && !this.expired;
   }
 
   /** Short human-readable description of who is signed in. */
@@ -102,6 +113,26 @@ export class AuthManager implements vscode.Disposable {
     return this._session?.region;
   }
 
+  /**
+   * ARN of the signed-in identity (e.g. arn:aws:sts::123456789012:assumed-role/Role/session), from STS.
+   * Cached for the session; this is the ARN CodeCommit records as a pull request's author or approver.
+   */
+  async getCallerArn(): Promise<string> {
+    const session = this._session;
+    if (!session) throw new SessionExpiredError('Not signed in to AWS.');
+    if (!this.callerArn) {
+      const pending = getCallerIdentity(this.credentialProvider, session.region).then((id) => {
+        if (!id.Arn) throw new Error('STS did not return the caller ARN.');
+        return id.Arn;
+      });
+      this.callerArn = pending;
+      pending.catch(() => {
+        if (this.callerArn === pending) this.callerArn = undefined; // retry next time
+      });
+    }
+    return this.callerArn;
+  }
+
   /** Credential provider suitable for AWS SDK clients; always reflects the current session. */
   readonly credentialProvider: AwsCredentialIdentityProvider = () => this.getCredentials();
 
@@ -117,6 +148,10 @@ export class AuthManager implements vscode.Disposable {
         .then((creds) => {
           if (this.provider === provider) this.cached = creds;
           return creds;
+        })
+        .catch(async (err) => {
+          if ((err as Error).name === 'SessionExpiredError' && this.provider === provider) await this.markExpired();
+          throw err;
         })
         .finally(() => {
           this.inflight = undefined;
@@ -159,6 +194,29 @@ export class AuthManager implements vscode.Disposable {
     void vscode.window.showInformationMessage(`Signed in to AWS as ${describeArn(token.arn)} (account ${token.accountId}).`);
   }
 
+  /** Renews an expired session the same way it was started, keeping the account and role where possible. */
+  async signInAgain(): Promise<void> {
+    const s = this._session;
+    if (s?.kind === 'sso') {
+      const { startUrl, ssoRegion, accountId, accountName, roleName, profile, region } = s;
+      await this.signInWithSso({ startUrl, ssoRegion, keep: { accountId, accountName, roleName, profile, region } });
+      return;
+    }
+    if (s?.kind === 'profile') {
+      const profile = (await listProfiles()).find((p) => p.name === s.profile);
+      if (profile) await this.useProfile(profile);
+      else await this.signInWithProfile();
+      return;
+    }
+    await this.signIn();
+  }
+
+  /** For commands that need a session: signs in if needed. Returns false if the user didn't finish. */
+  async ensureSignedIn(): Promise<boolean> {
+    if (!this.isSignedIn) await this.signInAgain();
+    return this.isSignedIn;
+  }
+
   /** Pick a profile from ~/.aws in a quick pick. */
   async signInWithProfile(): Promise<void> {
     const profiles = await listProfiles();
@@ -189,10 +247,10 @@ export class AuthManager implements vscode.Disposable {
    * IAM Identity Center (organization) sign-in. AWS needs the organization's start URL to know which
    * sign-in page to show, so we ask for it (unless known from a profile), then open AWS's page directly.
    */
-  async signInWithSso(target?: { startUrl: string; ssoRegion: string; profile?: ProfileInfo }): Promise<void> {
-    const details = target ?? (await this.askSsoDetails());
+  async signInWithSso(target?: SsoTarget): Promise<void> {
+    const details: SsoTarget | undefined = target ?? (await this.askSsoDetails());
     if (!details) return;
-    const { startUrl, ssoRegion, profile } = details;
+    const { startUrl, ssoRegion, profile, keep } = details;
 
     let token = await getValidToken(this.store, startUrl);
     if (!token) {
@@ -209,11 +267,18 @@ export class AuthManager implements vscode.Disposable {
                   { label: 'Access portal', value: startUrl },
                   { label: 'Sign-in method', value: 'IAM Identity Center' },
                   { label: 'Identity Center Region', value: ssoRegion },
-                  { label: 'Next step', value: 'Choose an account and role in VS Code' },
+                  ...(keep ? [] : [{ label: 'Next step', value: 'Choose an account and role in VS Code' }]),
                 ],
               }),
             };
           });
+    }
+
+    if (keep) {
+      const { accountId, accountName, roleName } = keep;
+      const savedProfile = keep.profile ? { name: keep.profile, region: keep.region } : undefined;
+      await this.applySso(token, { accountId, accountName, roleName }, savedProfile);
+      return;
     }
 
     const fromProfile = profile?.sso;
@@ -280,7 +345,7 @@ export class AuthManager implements vscode.Disposable {
   private async applySso(
     token: SsoToken,
     picked: { accountId: string; roleName: string; accountName?: string },
-    profile?: ProfileInfo,
+    profile?: Pick<ProfileInfo, 'name' | 'region'>,
   ): Promise<void> {
     await getRoleCredentials(token, picked.accountId, picked.roleName); // make sure the role works
     await this.setSession({
@@ -351,7 +416,14 @@ export class AuthManager implements vscode.Disposable {
     return async () => {
       const token = await getValidToken(this.store, s.startUrl);
       if (!token) throw new SessionExpiredError('Your IAM Identity Center session has expired. Sign in again.');
-      return getRoleCredentials(token, s.accountId, s.roleName);
+      try {
+        return await getRoleCredentials(token, s.accountId, s.roleName);
+      } catch (err) {
+        if ((err as Error).name !== 'UnauthorizedException') throw err;
+        // Revoked before it expired: forget it, so signing in again opens the AWS page.
+        await this.store.delete(s.startUrl);
+        throw new SessionExpiredError('Your IAM Identity Center session is no longer valid. Sign in again.');
+      }
     };
   }
 
@@ -368,10 +440,19 @@ export class AuthManager implements vscode.Disposable {
     };
   }
 
+  private async markExpired(): Promise<void> {
+    if (this.expired) return;
+    this.expired = true;
+    await this.updateContext();
+    this.emitter.fire();
+  }
+
   private async setSession(session: Session | undefined, persist = true): Promise<void> {
     this._session = session;
+    this.expired = false;
     this.cached = undefined;
     this.inflight = undefined;
+    this.callerArn = undefined;
     this.provider =
       session?.kind === 'profile'
         ? this.profileProvider(session.profile)
@@ -386,6 +467,7 @@ export class AuthManager implements vscode.Disposable {
   }
 
   private async updateContext(): Promise<void> {
+    await vscode.commands.executeCommand('setContext', 'codecommit.sessionExpired', this.expired);
     await vscode.commands.executeCommand('setContext', 'codecommit.signedIn', this.isSignedIn);
     await vscode.commands.executeCommand('setContext', 'codecommit.ssoSession', this._session?.kind === 'sso');
   }

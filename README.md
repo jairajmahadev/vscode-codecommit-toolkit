@@ -32,6 +32,7 @@ code --install-extension codecommit-toolkit-0.0.1.vsix
 
 - `codecommit.region`: region to list repos from. Defaults to your profile's region or us-east-1.
 - `codecommit.defaultCloneDirectory`: where to clone. If empty it asks every time.
+- `codecommit.pullRequests.repositories`: which repos the Pull Requests view looks at. `openAndStarred` (default) is repos cloned in the current window plus starred ones, `all` is every repo in the region (slow if you have a lot).
 - `codecommit.configureCredentialHelper`: if you're signed in with a profile, sets up `aws codecommit credential-helper` in the clone so pull/push work. Needs the AWS CLI.
 
 ## Permissions
@@ -42,6 +43,10 @@ Your AWS user/role needs:
 - codecommit:BatchGetRepositories
 - codecommit:ListBranches
 - codecommit:GitPull (for cloning)
+- codecommit:CreatePullRequest, GetBranch, GetMergeConflicts, BatchGetCommits, GetDifferences and GetBlob (for creating pull requests)
+- codecommit:ListPullRequests, GetPullRequest, GetPullRequestApprovalStates, EvaluatePullRequestApprovalRules, UpdatePullRequestApprovalState, GetCommentsForPullRequest and DescribePullRequestEvents (for the Pull Requests view, the pull request page and approving)
+- codecommit:GetBlobDifferences (optional, for the +/- line counts in a pull request's changed files)
+- sts:GetCallerIdentity (to work out which pull requests are yours). Every identity has this.
 - signin:AuthorizeOAuth2Access and signin:CreateOAuth2Token (only for "Sign in with AWS")
 
 ## License

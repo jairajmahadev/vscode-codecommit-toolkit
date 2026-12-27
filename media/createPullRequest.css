@@ -1,0 +1,87 @@
+/* "Open a pull request" page. Shared styles are in shared.css. */
+
+/* ---- base <- compare bar ---- */
+.range {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 16px;
+  margin-bottom: 24px;
+  background: var(--subtle-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.range-icon { color: var(--muted); margin-right: 6px; }
+.arrow { color: var(--muted); }
+
+.branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px 0 10px;
+  height: 30px;
+  border: 1px solid var(--vscode-dropdown-border, var(--border));
+  border-radius: var(--radius);
+  background: var(--vscode-dropdown-background);
+  color: var(--muted);
+  font-size: 13px;
+}
+.branch select {
+  height: 26px;
+  max-width: 260px;
+  border: none;
+  outline: none;
+  background: var(--vscode-dropdown-background);
+  color: var(--vscode-dropdown-foreground);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.branch:focus-within { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+
+.status { display: inline-flex; align-items: center; gap: 6px; margin-left: 6px; color: var(--muted); }
+.status strong { font-weight: 600; }
+.status-ok strong, .status-ok svg { color: var(--green-fg); }
+.status-error strong, .status-error svg { color: var(--red-fg); }
+.status-neutral strong { color: var(--vscode-foreground); }
+
+/* ---- title + description ---- */
+.composer { display: flex; flex-direction: column; }
+.field-label { font-size: 16px; font-weight: 600; margin: 0 0 8px; }
+.required { color: var(--red-fg); }
+
+input[type='text'], textarea {
+  width: 100%;
+  padding: 6px 12px;
+  margin-bottom: 20px;
+  border: 1px solid var(--vscode-input-border, var(--border));
+  border-radius: var(--radius);
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 20px;
+}
+input[type='text'] { height: 36px; }
+textarea { min-height: 200px; padding: 10px 12px; resize: vertical; }
+input[type='text']:focus, textarea:focus { outline: none; border-color: var(--vscode-focusBorder); box-shadow: 0 0 0 1px var(--vscode-focusBorder) inset; }
+::placeholder { color: var(--vscode-input-placeholderForeground); }
+
+.actions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin-top: -8px; }
+.form-error { color: var(--red-fg); margin-right: auto; }
+
+/* ---- created ---- */
+.created {
+  padding: 16px;
+  border: 1px solid var(--green-fg);
+  border-radius: var(--radius);
+}
+.created p { margin: 6px 0; }
+.created-title { display: flex; align-items: center; gap: 8px; font-size: 16px; color: var(--green-fg); }
+.created-title span { color: var(--vscode-foreground); }
+.created-actions { display: flex; gap: 8px; margin-top: 12px; }
+
+/* ---- commits ---- */
+.comparison { margin-top: 32px; }
