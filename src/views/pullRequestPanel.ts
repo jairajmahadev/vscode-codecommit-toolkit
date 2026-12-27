@@ -13,7 +13,7 @@ export interface PullRequestPanelHost {
   getCallerArn(): Promise<string | undefined>;
   localClone(repositoryName: string): WorkspaceRepoRef | undefined;
   checkout(clone: WorkspaceRepoRef, branch: string): Promise<void>;
-  consoleUrl(repositoryName: string, pullRequestId: string): string;
+  openInConsole(repositoryName: string, pullRequestId: string): Promise<void>;
   /** Called after this panel changed the pull request (e.g. approved it), so the sidebar can update. */
   pullRequestChanged(pullRequestId: string): void;
 }
@@ -103,7 +103,7 @@ export class PullRequestPanel {
       case 'checkout':
         return this.checkout();
       case 'openInConsole':
-        if (this.pr) await vscode.env.openExternal(vscode.Uri.parse(this.host.consoleUrl(this.pr.repositoryName, this.pr.id)));
+        if (this.pr) await this.host.openInConsole(this.pr.repositoryName, this.pr.id);
         return;
       case 'loadFiles':
         try {
